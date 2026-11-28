@@ -1087,7 +1087,7 @@ const DICT = {
   'graph.view.explore_hint': { es: 'Navegá el universo en 3D. Los agentes se abren desde su tarjeta.', en: 'Navigate the universe in 3D. Agents open from their card.' },
   'graph.hint.agent_zoom': { es: 'Abrilo desde su tarjeta · arrastrá para moverte · Shift + arrastrar (o dos dedos) para inclinar · Esc o el cohete para volver', en: 'Open it from its card · drag to move · Shift + drag (or two fingers) to tilt · Esc or the rocket to go back' },
   'graph.hint.globe': { es: 'Doble clic en eco para entrar en modo exploración', en: 'Double-click eco to enter explore mode' },
-  'graph.hint.globe_exit': { es: 'Doble clic en eco o Esc para volver · arrastrá o desplazá para moverte · Shift + arrastrar (o dos dedos) para inclinar', en: 'Double-click eco or Esc to go back · drag or scroll to move · Shift + drag (or two fingers) to tilt' },
+  'graph.hint.globe_exit': { es: 'Doble clic en eco o Esc para volver · arrastrá para moverte · dos dedos (o Shift + arrastrar) para inclinar', en: 'Double-click eco or Esc to go back · drag to move · two fingers (or Shift + drag) to tilt' },
   'graph.hint.exit_a': { es: 'Para volver: botón', en: 'To go back: the' },
   'graph.hint.exit_b': { es: 'en el proyecto o doble clic', en: 'button on the project, or double-click' },
   'graph.project.exit': { es: 'Salir del proyecto', en: 'Leave project' },
