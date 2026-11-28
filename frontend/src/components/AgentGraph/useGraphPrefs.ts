@@ -11,9 +11,11 @@ const WS_OFFSETS_KEY = 'eco.graph.ws_offsets';
 const AGENT_OFFSETS_KEY = 'eco.graph.agent_offsets';
 const FULL_KEY = 'eco.graph.fullscreen';
 const PROJECT_3D_KEY = 'eco.graph.project_3d';
+const SINGLE_LEVEL_KEY = 'eco.graph.single_level';
 const ZOOM_MIN = 0.4;
 const SPREAD_MAX = 6;
-const SCALE_MAX = 2.4;
+// Con decenas de agentes hace falta acercarse mucho para distinguirlos.
+const SCALE_MAX = 8;
 
 const clamp = (v: number, max: number) => Math.min(max, Math.max(ZOOM_MIN, Math.round(v * 100) / 100));
 
@@ -63,10 +65,15 @@ export function useGraphPrefs() {
   });
   const setProject3d = (v: boolean) => { setProject3dState(v); write(PROJECT_3D_KEY, v ? '1' : '0'); };
 
+  const [singleLevel, setSingleLevelState] = useState(() => {
+    try { return window.localStorage.getItem(SINGLE_LEVEL_KEY) === '1'; } catch { return false; }
+  });
+  const setSingleLevel = (v: boolean) => { setSingleLevelState(v); write(SINGLE_LEVEL_KEY, v ? '1' : '0'); };
+
   return {
     spreadNodes, setSpreadNodes, spreadWs, setSpreadWs, viewScale, setViewScale,
     wsOffsets, setWsOffsets, agentOffsets, setAgentOffsets, isFull, setIsFull,
-    project3d, setProject3d,
+    project3d, setProject3d, singleLevel, setSingleLevel,
     // Se guardan al soltar el arrastre, no en cada movimiento.
     persistOffsets: (ws: Record<string, Offset>, agents: Record<string, Offset>) => {
       write(WS_OFFSETS_KEY, JSON.stringify(ws));
