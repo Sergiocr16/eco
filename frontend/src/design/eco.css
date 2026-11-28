@@ -246,17 +246,26 @@ html[data-theme="light"] { --brand: #b5532f; }
 }
 .eco-tab:hover { color: var(--tx); }
 .eco-tab.is-on { background: var(--tx); color: var(--sheet); }
-/* Pin del tab: tenue en reposo, color de acento y relleno cuando está fijado. */
-.eco-tab__pin {
+/* Ícono de split del tab abierto: tenue en reposo. */
+.eco-tab__split {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
   width: 22px; height: 22px; margin: 0 -8px 0 6px; border-radius: 50%;
-  color: inherit; opacity: .4;
-  transition: opacity .14s var(--ease), background-color .14s var(--ease), color .14s var(--ease);
+  color: inherit; opacity: .45;
+  transition: opacity .14s var(--ease), background-color .14s var(--ease);
 }
-.eco-tab__pin:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
-.eco-tab__pin.is-pinned { color: var(--ac); opacity: 1; }
-.eco-tab__pin svg { transform: rotate(35deg); }
-.eco-tab__pin.is-pinned svg { fill: currentColor; fill-opacity: .28; }
+.eco-tab__split:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
+/* Tab comprimido (ancla del split): solo el ícono, en color de acento. */
+.eco-tab__split.is-on { color: var(--ac); opacity: 1; }
+.eco-tab.is-compact > svg { color: var(--ac); }
+/* Dos paneles abiertos: sus tabs fundidos en una sola píldora. */
+.eco-tabgroup { display: inline-flex; align-items: center; flex: none; border-radius: 999px; background: var(--tx); }
+.eco-tabgroup .eco-tab:first-child { border-radius: 999px 0 0 999px; padding-right: 11px; }
+.eco-tabgroup .eco-tab:last-child {
+  border-radius: 0 999px 999px 0;
+  box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 24%, transparent);
+}
+/* Grupo unido con candado mientras se mira otro panel. */
+.eco-tabgroup.is-off { background: var(--card); }
 .eco-tab.is-open { box-shadow: inset 0 0 0 1px var(--line2); color: var(--tx); }
 /* Tab de segundo nivel, dentro de una tarjeta (Claude | Codex | Shell). */
 .eco-subtab {
