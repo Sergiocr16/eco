@@ -62,7 +62,15 @@ export function FocusButton({ className, autoFocusSearch = true }: {
     </button>
     {pos && createPortal(
       <div ref={boxRef} role="menu" className="eco-menu eco-mininav" style={{ ...pos, width: 250, maxHeight: dvh(60), overflow: 'auto' }}>
-        <div className="eco-focusmenu__title"><IconLeaf size={17}/>{tr('graph.focus.label')}</div>
+        <div className="eco-focusmenu__title">
+          <IconLeaf size={17}/>
+          <span className="eco-grow">{tr('graph.focus.label')}</span>
+          {on && (
+            <button type="button" className="eco-focusmenu__clear" onClick={() => { setFocus([]); setPos(null); }}>
+              <IconX size={12}/>{tr('graph.focus.clear_all')}
+            </button>
+          )}
+        </div>
         <label className="eco-inputbar eco-inputbar--sm" style={{ flex: 'none', margin: '0 0 6px', background: 'var(--hover)' }}>
           <IconSearch size={14}/>
           <input autoFocus={autoFocusSearch} className="eco-input-bare" value={q} onChange={(e) => setQ(e.target.value)}
@@ -80,13 +88,6 @@ export function FocusButton({ className, autoFocusSearch = true }: {
             </button>
           );
         })}
-        {on && (<>
-          <div className="eco-menu__sep"/>
-          <button type="button" role="menuitem" className="eco-menu__item" onClick={() => { setFocus([]); setPos(null); }}>
-            <IconX size={14}/>
-            <span className="eco-grow">{tr('graph.focus.clear')}</span>
-          </button>
-        </>)}
       </div>,
       document.body,
     )}

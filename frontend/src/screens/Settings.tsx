@@ -2257,46 +2257,46 @@ function SectionAbout() {
       keywords: 'overview qué hace eco descripción introducción',
       render: () => <p className="eco-muted" style={{ margin: 0, lineHeight: 1.7, fontSize: 14 }}>{tr('settings.about.what.body')}</p> },
     { id: 'quickstart', group: 'start',     icon: IconBolt,     title: tr('settings.about.quickstart.title'),
-      keywords: 'inicio rápido empezar primer paso instalar setup claude cli api key wake word listener',
+      keywords: 'inicio rápido empezar primer paso instalar setup claude codex cli api key',
       render: () => <QuickStartList/> },
     { id: 'tutorials',  group: 'start',     icon: IconCommand,  title: tr('settings.about.tutorials.title'),
-      keywords: 'tutorial guía paso a paso agente dev server commit voz',
+      keywords: 'tutorial guía paso a paso agente dev server commit',
       render: () => <TutorialsList/> },
     { id: 'features',   group: 'reference', icon: IconLayers,   title: tr('settings.about.features.title'),
-      keywords: 'características features qué incluye agentes terminal navegador obsidian',
+      keywords: 'características features qué incluye agentes terminal navegador obsidian codex grafo exploración mcp archivos notas equipo',
       render: () => <FeatureGrid/> },
     { id: 'shortcuts',  group: 'reference', icon: IconKey,      title: tr('settings.about.shortcuts.title'),
       keywords: 'atajos keyboard shortcuts teclado cmd shift ctrl',
       render: () => <ShortcutsList/> },
     { id: 'slash',      group: 'reference', icon: IconTerminal, title: tr('settings.about.slash.title'),
-      keywords: 'slash commands /dev-up /remote-control /kb skills',
+      keywords: 'slash commands /remote-control /kb skills',
       render: () => <SlashCommandsList/> },
     { id: 'mobile',     group: 'reference', icon: IconGlobe,    title: tr('settings.about.mobile.title'),
       keywords: 'mobile móvil celular iphone ipad tablet pwa instalar tailscale tailnet remoto terminal teclas',
       render: () => <MobileList/> },
     { id: 'faq',        group: 'help',      icon: IconInfo,     title: tr('settings.about.faq.title'),
-      keywords: 'faq preguntas frecuentes costo precio offline windows linux commit push worktree datos micrófono',
+      keywords: 'faq preguntas frecuentes costo precio offline windows linux commit push worktree datos',
       render: () => <FaqList/> },
     { id: 'trouble',    group: 'help',      icon: IconAlert,    title: tr('settings.about.trouble.title'),
-      keywords: 'troubleshooting solución problemas error terminal puerto servidor navegador 401 voz reset',
+      keywords: 'troubleshooting solución problemas error terminal puerto servidor navegador 401 reset reconectando',
       render: () => <TroubleshootingList/> },
     { id: 'support',    group: 'help',      icon: IconShield,   title: tr('settings.about.support.title'),
       keywords: 'soporte support bug reporte logs reset diagnóstico contacto',
       render: () => <SupportList/> },
     { id: 'privacy',    group: 'tech',      icon: IconShield,   title: tr('settings.about.privacy.title'),
-      keywords: 'privacidad datos local cloud anthropic audio whisper piper auth pin frase',
+      keywords: 'privacidad datos local cloud nube anthropic openai firebase firestore auth pin cuenta',
       render: () => <PrivacyList/> },
     { id: 'network',    group: 'tech',      icon: IconGlobe,    title: tr('settings.about.network.title'),
-      keywords: 'red network conexiones backend webview anthropic obsidian whisper piper loopback',
+      keywords: 'red network conexiones backend webview anthropic openai firebase github obsidian tailscale loopback',
       render: () => <NetworkList/> },
     { id: 'files',      group: 'tech',      icon: IconFolder,   title: tr('settings.about.files.title'),
-      keywords: 'archivos rutas paths .eco api-key obsidian worktrees localstorage user.json token',
+      keywords: 'archivos rutas paths .eco api-key obsidian worktrees localstorage token github',
       render: () => <FilesList/> },
     { id: 'dev',        group: 'tech',      icon: IconTerminal, title: tr('settings.about.dev.title'),
       keywords: 'developer dev mode env variables ECO_HOST ECO_PORT scripts npm typecheck',
       render: () => <DevList/> },
     { id: 'stack',      group: 'tech',      icon: IconCpu,      title: tr('settings.about.stack.title'),
-      keywords: 'stack técnico tecnologías electron vite react xterm whisper piper node',
+      keywords: 'stack técnico tecnologías electron vite react xterm node firebase tailscale codemirror',
       render: () => <StackList/> },
     { id: 'credits',    group: 'tech',      icon: IconInfo,     title: tr('settings.about.credits.title'),
       keywords: 'créditos credits autor sergio aditum',
@@ -2442,6 +2442,11 @@ function FeatureGrid() {
     { icon: IconBolt,     title: tr('settings.about.feat.skills.title'),   body: tr('settings.about.feat.skills.body') },
     { icon: IconSettings, title: tr('settings.about.feat.themes.title'),   body: tr('settings.about.feat.themes.body') },
     { icon: IconTrash,    title: tr('settings.about.feat.cleanup.title'),  body: tr('settings.about.feat.cleanup.body') },
+    { icon: IconTerminal, title: tr('settings.about.feat.codex.title'),    body: tr('settings.about.feat.codex.body') },
+    { icon: IconGlobe,    title: tr('settings.about.feat.graph.title'),    body: tr('settings.about.feat.graph.body') },
+    { icon: IconFolder,   title: tr('settings.about.feat.files.title'),    body: tr('settings.about.feat.files.body') },
+    { icon: IconCommand,  title: tr('settings.about.feat.mcp.title'),      body: tr('settings.about.feat.mcp.body') },
+    { icon: IconShield,   title: tr('settings.about.feat.team.title'),     body: tr('settings.about.feat.team.body') },
   ];
   return (
     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 220px), 1fr))', gap: 10 }}>
@@ -2513,6 +2518,7 @@ function ShortcutsList() {
     { keys: ['⌘', '⌥', 'I'], action: tr('settings.about.sc.devtools') },
     { keys: ['⌘', ','],   action: tr('settings.about.sc.settings') },
     { keys: ['Esc'],      action: tr('settings.about.sc.close_modal') },
+    { keys: ['⌘', '+ / − / 0'], action: tr('settings.about.sc.zoom') },
   ];
   return (
     <div>
@@ -2531,9 +2537,9 @@ function ShortcutsList() {
 function PrivacyList() {
   const tr = useT();
   const rows = [
-    { label: tr('settings.about.priv.auth.label'),     desc: tr('settings.about.priv.auth.desc'),     local: true },
+    { label: tr('settings.about.priv.auth.label'),     desc: tr('settings.about.priv.auth.desc'),     local: false },
     { label: tr('settings.about.priv.workspace.label'), desc: tr('settings.about.priv.workspace.desc'), local: true },
-    { label: tr('settings.about.priv.history.label'),  desc: tr('settings.about.priv.history.desc'),  local: true },
+    { label: tr('settings.about.priv.history.label'),  desc: tr('settings.about.priv.history.desc'),  local: false },
     { label: tr('settings.about.priv.claude.label'),   desc: tr('settings.about.priv.claude.desc'),   local: false },
   ];
   return (
@@ -2572,13 +2578,14 @@ function RefRow({ label, children, labelWidth, mono }: {
 
 function StackList() {
   const rows = [
-    { layer: 'Empaquetado', tech: 'Electron 33 + electron-builder 25' },
-    { layer: 'Frontend',    tech: 'Vite 6 · React 18 · TS 5 · Tailwind v4 · Motion 11' },
-    { layer: 'Navegador',   tech: '<webview> Chromium (UA Chrome 131)' },
+    { layer: 'Empaquetado', tech: 'Electron 44 + electron-builder 26 (macOS arm64 · Windows x64)' },
+    { layer: 'Frontend',    tech: 'Vite 8 · React 19 · TypeScript 7 · Motion 14 · CodeMirror 6' },
+    { layer: 'Navegador',   tech: '<webview> Chromium · iframe en web' },
     { layer: 'Terminal',    tech: 'xterm.js + node-pty (PTY real)' },
-    { layer: 'Dictado',     tech: 'Apple Speech (.dmg) · Web Speech API (browser)' },
-    { layer: 'Backend',     tech: 'Node 20 · Express · ws · Zod · argon2id · Claude Agent SDK' },
-    { layer: 'Auth local',  tech: 'PIN argon2id + frase BIP39 (~/.eco/user.json)' },
+    { layer: 'Agentes',     tech: 'Claude Code CLI · Codex CLI' },
+    { layer: 'Backend',     tech: 'Node · Express 5 · ws · Zod 4 · jose · ripgrep' },
+    { layer: 'Cuenta',      tech: 'Firebase Auth + Firestore' },
+    { layer: 'Remoto',      tech: 'Tailscale Serve · PWA' },
   ];
   return (
     <div>
@@ -2614,7 +2621,6 @@ function QuickStartList() {
 function SlashCommandsList() {
   const tr = useT();
   const cmds = [
-    { cmd: '/dev-up up | down | restart', desc: tr('settings.about.slash.devup') },
     { cmd: '/remote-control <nombre>', desc: tr('settings.about.slash.remote') },
     { cmd: '/<skill-personal>', desc: tr('settings.about.slash.custom') },
     { cmd: '/<kb>', desc: tr('settings.about.slash.kb') },
@@ -2671,6 +2677,9 @@ function NetworkList() {
   const tr = useT();
   const rows = [
     { src: 'Eco',         dst: 'api.anthropic.com', kind: 'cloud', desc: tr('settings.about.net.anthropic') },
+    { src: 'Codex',       dst: 'api.openai.com',    kind: 'cloud', desc: tr('settings.about.net.openai') },
+    { src: 'Eco',         dst: 'Firebase (Auth + Firestore)', kind: 'cloud', desc: tr('settings.about.net.firebase') },
+    { src: 'Git / gh',    dst: 'github.com',        kind: 'cloud', desc: tr('settings.about.net.github') },
     { src: 'Eco backend', dst: '127.0.0.1:7100',    kind: 'local', desc: tr('settings.about.net.backend') },
     { src: 'Frontend',    dst: 'backend (mismo proceso)', kind: 'local', desc: tr('settings.about.net.frontend') },
     { src: 'Webview',     dst: 'cualquier URL que abras', kind: 'cloud', desc: tr('settings.about.net.webview') },
@@ -2732,9 +2741,10 @@ function MobileList() {
 function FilesList() {
   const tr = useT();
   const rows = [
-    { path: '~/.eco/user.json',   desc: tr('settings.about.files.user') },
     { path: '~/.eco/token',       desc: tr('settings.about.files.token') },
     { path: '~/.eco/api-key',     desc: tr('settings.about.files.apikey') },
+    { path: '~/.eco/openai-api-key', desc: tr('settings.about.files.openaikey') },
+    { path: '~/.eco/users/<uid>/github.json', desc: tr('settings.about.files.github') },
     { path: '~/.eco/obsidian.json', desc: tr('settings.about.files.obsidian') },
     { path: '~/.eco/tailnet.json', desc: tr('settings.about.files.tailnet') },
     { path: '~/.eco/workspace-config.json', desc: tr('settings.about.files.wsconfig') },
@@ -2756,16 +2766,15 @@ function DevList() {
     { k: 'ECO_HOST',       d: tr('settings.about.dev.env.host') },
     { k: 'ECO_PORT',       d: tr('settings.about.dev.env.port') },
     { k: 'ECO_WORKSPACES', d: tr('settings.about.dev.env.workspaces') },
-    { k: 'ECO_MODEL',      d: tr('settings.about.dev.env.model') },
     { k: 'ECO_PTY_AUTOCLAUDE', d: tr('settings.about.dev.env.autoclaude') },
     { k: 'CLAUDE_CLI_PATH', d: tr('settings.about.dev.env.clipath') },
     { k: 'ECO_FIREBASE_PROJECT_ID', d: tr('settings.about.dev.env.firebase') },
     { k: 'ECO_TAILSCALE_BIN', d: tr('settings.about.dev.env.tsbin') },
   ];
   const scripts = [
-    { k: 'npm run dev',       d: tr('settings.about.dev.scripts.dev') },
+    { k: 'npm run web',       d: tr('settings.about.dev.scripts.dev') },
     { k: 'npm run dev:app',   d: tr('settings.about.dev.scripts.devapp') },
-    { k: 'npm run dist:mac',  d: tr('settings.about.dev.scripts.distmac') },
+    { k: 'npm run dmg',       d: tr('settings.about.dev.scripts.distmac') },
     { k: 'npm run typecheck', d: tr('settings.about.dev.scripts.typecheck') },
     { k: 'npm run check:i18n', d: tr('settings.about.dev.scripts.i18n') },
     { k: 'npm run serve:web',  d: tr('settings.about.dev.scripts.serveweb') },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type JSX } from 'react';
+import { useEffect, useMemo, useRef, useState, type HTMLAttributes, type JSX } from 'react';
 import { EcoGlyph } from '@/design/EcoMark';
 import {
   IconOverview, IconFolderOpen, IconFileDiff, IconArchive, IconSettings, IconShield,
@@ -11,7 +11,7 @@ import { useBusyBubbleIds } from '@/hooks/usePtyBusyNotifier';
 import { getCategoryById, useCategories } from '@/hooks/useCategories';
 import type { Bubble } from '@/lib/types';
 import { SAFE_BOTTOM } from '@/lib/platform';
-import { workspaceName } from '@/lib/workspace-name';
+import { groupByWorkspace, NO_WORKSPACE, useAgentOrder, useAgentReorder, useGroupOrder } from '@/hooks/useAgentGroups';
 import { FocusButton } from './FocusButton';
 import { AccountMenu } from './AccountMenu';
 import { AgentOptionsMenu } from './AgentOptionsMenu';
@@ -65,7 +65,6 @@ const BASE_ITEMS: NavItem[] = [
 ];
 const ADMIN_ITEM: NavItem = { id: 'admin', icon: IconShield, labelKey: 'nav.admin' };
 
-const NO_WORKSPACE = '';
 const CLOSED_KEY = 'eco.sidebar.closed_groups';
 
 function loadClosed(): string[] {
@@ -83,64 +82,6 @@ export function agentCode(title: string): { code: string; num: string } {
     ? (words[0]![0]! + words[1]![0]!).toUpperCase()
     : (words[0]?.slice(0, 1) ?? title.trim().slice(0, 1) ?? '·').toUpperCase() || '·';
   return { code, num };
-}
-
-type Group = { key: string; name: string; agents: Bubble[] };
-
-// Orden de los proyectos elegido por el usuario (claves de workspace). Los que
-// no están en la lista van después, alfabéticos.
-const ORDER_KEY = 'eco.sidebar.group_order';
-const ORDER_EVENT = 'eco:sidebar-group-order';
-
-function loadGroupOrder(): string[] {
-  try {
-    const raw = JSON.parse(window.localStorage.getItem(ORDER_KEY) ?? '[]');
-    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string') : [];
-  } catch { return []; }
-}
-
-function useGroupOrder(): [string[], (next: string[]) => void] {
-  const [order, setOrder] = useState<string[]>(loadGroupOrder);
-  useEffect(() => {
-    const fn = () => setOrder(loadGroupOrder());
-    window.addEventListener(ORDER_EVENT, fn);
-    return () => window.removeEventListener(ORDER_EVENT, fn);
-  }, []);
-  const save = (next: string[]) => {
-    try { window.localStorage.setItem(ORDER_KEY, JSON.stringify(next)); } catch { /* noop */ }
-    window.dispatchEvent(new Event(ORDER_EVENT));
-  };
-  return [order, save];
-}
-
-// Dentro de cada proyecto los agentes van por categoría (en el orden de las
-// categorías; sin categoría al final) y, dentro de la misma, el más reciente arriba.
-function groupByWorkspace(bubbles: Bubble[], categoryIds: string[], order: string[]): Group[] {
-  const map = new Map<string, Bubble[]>();
-  for (const b of bubbles) {
-    const key = b.workspace ?? NO_WORKSPACE;
-    const list = map.get(key);
-    if (list) list.push(b); else map.set(key, [b]);
-  }
-  const catRank = (b: Bubble) => {
-    const i = categoryIds.indexOf(b.categoryIds?.[0] ?? '');
-    return i < 0 ? categoryIds.length : i;
-  };
-  const recency = (b: Bubble) => b.lastOpenedAt ?? b.updatedAt;
-  const groupRank = (key: string) => {
-    const i = order.indexOf(key);
-    return i < 0 ? order.length : i;
-  };
-  return Array.from(map.entries())
-    .map(([key, agents]) => ({
-      key,
-      name: key ? workspaceName(key) : '',
-      agents: [...agents].sort((a, b) => catRank(a) - catRank(b) || recency(b) - recency(a)),
-    }))
-    .sort((a, b) => (
-      a.key === NO_WORKSPACE ? 1 : b.key === NO_WORKSPACE ? -1
-        : groupRank(a.key) - groupRank(b.key) || a.name.localeCompare(b.name)
-    ));
 }
 
 export function AppSidebar(props: Props) {
@@ -268,6 +209,7 @@ function FullSidebar({
   const busyIds = useBusyBubbleIds();
   const { categories } = useCategories();
   const [groupOrder, saveGroupOrder] = useGroupOrder();
+  const [agentOrder] = useAgentOrder();
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<string[]>(loadClosed);
   const [menu, setMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -279,13 +221,15 @@ function FullSidebar({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const live = useMemo(() => applyFocus(bubbles.filter((b) => !b.archived)), [bubbles, focusKey]);
   const groups = useMemo(() => {
-    const all = groupByWorkspace(live, categories.map((c) => c.id), groupOrder);
+    const all = groupByWorkspace(live, categories.map((c) => c.id), groupOrder, agentOrder);
     const q = query.trim().toLowerCase();
     if (!q) return all;
     return all
       .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
       .filter((g) => g.agents.length > 0);
-  }, [live, query, categories, groupOrder]);
+  }, [live, query, categories, groupOrder, agentOrder]);
+  // Con el buscador activo la lista está recortada: ahí no se reordena.
+  const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
 
   function toggleGroup(key: string) {
     setClosed((prev) => {
@@ -373,6 +317,8 @@ function FullSidebar({
                   busy={busyIds.has(b.id)}
                   renaming={renaming === b.id}
                   menuOpen={menu?.id === b.id}
+                  drag={reorder.dragProps(b.id)}
+                  dropMark={reorder.markOf(b.id)}
                   onOpen={() => onOpenAgent(b.id)}
                   onMenu={(anchor) => setMenu((m) => (m?.id === b.id ? null : { id: b.id, anchor }))}
                   onRenameDone={(title) => {
@@ -443,8 +389,9 @@ function AgentCategoryMark({ bubble }: { bubble: Bubble }) {
   return cats.length === 0 ? <span className="eco-dot eco-dot--lg"/> : <CategoryBar cats={cats}/>;
 }
 
-function AgentRow({ bubble, active, busy, renaming, menuOpen, onOpen, onMenu, onRenameDone }: {
+function AgentRow({ bubble, active, busy, renaming, menuOpen, onOpen, onMenu, onRenameDone, drag, dropMark }: {
   bubble: Bubble; active: boolean; busy: boolean; renaming: boolean; menuOpen: boolean;
+  drag: HTMLAttributes<HTMLElement>; dropMark: 'before' | 'after' | null;
   onOpen: () => void; onMenu: (anchor: HTMLElement) => void; onRenameDone: (title: string | null) => void;
 }) {
   const tr = useT();
@@ -470,7 +417,7 @@ function AgentRow({ bubble, active, busy, renaming, menuOpen, onOpen, onMenu, on
     );
   }
   return (
-    <div className={cx('eco-agent-row', (active || menuOpen) && 'is-on')} title={bubble.title}>
+    <div {...drag} className={cx('eco-agent-row', (active || menuOpen) && 'is-on', dropMark && `is-drop-${dropMark}`)} title={bubble.title}>
       <button type="button" className="eco-agent-row__main" onClick={onOpen} aria-current={active ? 'page' : undefined}>
         <span className="eco-truncate eco-grow">{bubble.title}</span>
         {busy && <span className="eco-spinner" style={{ width: 10, height: 10 }}/>}
@@ -499,6 +446,7 @@ function MiniSidebar({
   const busyIds = useBusyBubbleIds();
   const { categories } = useCategories();
   const [groupOrder] = useGroupOrder();
+  const [agentOrder] = useAgentOrder();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ left: number; top: number } | null>(null);
   const searchBtnRef = useRef<HTMLButtonElement>(null);
@@ -506,14 +454,15 @@ function MiniSidebar({
   const { activeFocus, applyFocus } = useDashboardFocus();
   const focusKey = activeFocus.join(',');
   const groups = useMemo(() => {
-    const all = groupByWorkspace(applyFocus(bubbles.filter((b) => !b.archived)), categories.map((c) => c.id), groupOrder);
+    const all = groupByWorkspace(applyFocus(bubbles.filter((b) => !b.archived)), categories.map((c) => c.id), groupOrder, agentOrder);
     const q = query.trim().toLowerCase();
     if (!q) return all;
     return all
       .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
       .filter((g) => g.agents.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubbles, categories, groupOrder, query, focusKey]);
+  }, [bubbles, categories, groupOrder, agentOrder, query, focusKey]);
+  const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
 
   const closeSearch = () => { setSearch(null); setQuery(''); };
   const toggleSearch = () => {
@@ -593,7 +542,7 @@ function MiniSidebar({
             <div className="eco-tilegroup__label">{(g.name || '—').replace(/^aditum-/, '')}</div>
             {g.agents.map((b) => (
               <AgentTile key={b.id} bubble={b} active={b.id === activeBubbleId} busy={busyIds.has(b.id)}
-                onClick={() => onOpenAgent(b.id)}/>
+                onClick={() => onOpenAgent(b.id)} drag={reorder.dragProps(b.id)} dropMark={reorder.markOf(b.id)}/>
             ))}
           </div>
         ))}
@@ -604,8 +553,9 @@ function MiniSidebar({
 }
 
 /** Mosaico de agente: sigla + número, con el borde teñido por sus categorías. */
-export function AgentTile({ bubble, active, busy, onClick }: {
+export function AgentTile({ bubble, active, busy, onClick, drag, dropMark }: {
   bubble: Bubble; active: boolean; busy: boolean; onClick: () => void;
+  drag?: HTMLAttributes<HTMLElement>; dropMark?: 'before' | 'after' | null;
 }) {
   const { code, num } = agentCode(bubble.title);
   // Una categoría = borde sólido; varias = arcos iguales (máx. 4); ninguna = gris.
@@ -618,8 +568,8 @@ export function AgentTile({ bubble, active, busy, onClick }: {
     : `conic-gradient(from -90deg, ${colors.map((c, i) =>
         `${c} ${(i / colors.length) * 100}% ${((i + 1) / colors.length) * 100}%`).join(', ')})`;
   return (
-    <button type="button" onClick={onClick} title={bubble.title}
-      className={cx('eco-agent-tile', active && 'is-on', busy && 'is-busy')}>
+    <button type="button" onClick={onClick} title={bubble.title} {...drag}
+      className={cx('eco-agent-tile', active && 'is-on', busy && 'is-busy', dropMark && `is-drop-${dropMark}`)}>
       <span className="eco-agent-tile__code">{code}</span>
       {num && <span className="eco-agent-tile__num">{num}</span>}
       <span aria-hidden className="eco-agent-tile__ring" style={ring ? { background: ring } : undefined}/>
