@@ -1,6 +1,6 @@
 {
   "name": "eco",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "description": "Asistente local de voz para Mac con Claude",
   "private": true,
   "workspaces": [
