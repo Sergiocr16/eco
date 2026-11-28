@@ -12,22 +12,23 @@ const AGENT_OFFSETS_KEY = 'eco.graph.agent_offsets';
 const FULL_KEY = 'eco.graph.fullscreen';
 const PROJECT_3D_KEY = 'eco.graph.project_3d';
 const SINGLE_LEVEL_KEY = 'eco.graph.single_level';
-const ZOOM_MIN = 0.4;
-const SPREAD_MAX = 6;
+const ZOOM_MIN = 0.2;
+const SPREAD_MIN = 0.1;
+const SPREAD_MAX = 12;
 // Con decenas de agentes hace falta acercarse mucho para distinguirlos.
 const SCALE_MAX = 8;
 
-const clamp = (v: number, max: number) => Math.min(max, Math.max(ZOOM_MIN, Math.round(v * 100) / 100));
+const clamp = (v: number, max: number, min = ZOOM_MIN) => Math.min(max, Math.max(min, Math.round(v * 100) / 100));
 
 function write(key: string, value: string) {
   try { window.localStorage.setItem(key, value); } catch (err) { console.warn('[graph] no se pudo guardar', key, err); }
 }
 
-function readNumber(key: string, max: number): number {
+function readNumber(key: string, max: number, min: number): number {
   try {
     const raw = window.localStorage.getItem(key);
     const v = raw ? parseFloat(raw) : 1;
-    return Number.isFinite(v) ? clamp(v, max) : 1;
+    return Number.isFinite(v) ? clamp(v, max, min) : 1;
   } catch { return 1; }
 }
 
@@ -39,11 +40,11 @@ function readOffsets(key: string): Record<string, Offset> {
   } catch { return {}; }
 }
 
-function useZoomValue(key: string, max: number) {
-  const [value, setValue] = useState(() => readNumber(key, max));
+function useZoomValue(key: string, max: number, min = ZOOM_MIN) {
+  const [value, setValue] = useState(() => readNumber(key, max, min));
   // Escritura inline (no en un efecto), igual que el zoom del navegador embebido.
   const set = (fn: (v: number) => number) => setValue((prev) => {
-    const v = clamp(fn(prev), max);
+    const v = clamp(fn(prev), max, min);
     write(key, String(v));
     return v;
   });
@@ -51,8 +52,8 @@ function useZoomValue(key: string, max: number) {
 }
 
 export function useGraphPrefs() {
-  const [spreadNodes, setSpreadNodes] = useZoomValue(SPREAD_NODES_KEY, SPREAD_MAX);
-  const [spreadWs, setSpreadWs] = useZoomValue(SPREAD_WS_KEY, SPREAD_MAX);
+  const [spreadNodes, setSpreadNodes] = useZoomValue(SPREAD_NODES_KEY, SPREAD_MAX, SPREAD_MIN);
+  const [spreadWs, setSpreadWs] = useZoomValue(SPREAD_WS_KEY, SPREAD_MAX, SPREAD_MIN);
   const [viewScale, setViewScale] = useZoomValue(SCALE_KEY, SCALE_MAX);
   const [wsOffsets, setWsOffsets] = useState(() => readOffsets(WS_OFFSETS_KEY));
   const [agentOffsets, setAgentOffsets] = useState(() => readOffsets(AGENT_OFFSETS_KEY));

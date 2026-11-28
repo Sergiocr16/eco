@@ -328,14 +328,14 @@ export function GraphControls(c: ControlsProps) {
       {!c.phone && (
         <Pill less={c.tr('graph.spread_less')} more={c.tr('graph.spread_more')} title={c.tr('graph.spread_nodes')} value={c.spreadNodes}
           icon={<path d="M2 12h20 M6 8l-4 4 4 4 M18 8l4 4-4 4"/>}
-          onLess={() => c.setSpreadNodes((z) => z - 0.2)} onReset={() => c.setSpreadNodes(() => 1)}
-          onMore={() => c.setSpreadNodes((z) => z + 0.2)}/>
+          onLess={() => c.setSpreadNodes((z) => (z > 1 ? Math.max(1, z / 1.2) : z - 0.1))} onReset={() => c.setSpreadNodes(() => 1)}
+          onMore={() => c.setSpreadNodes((z) => (z < 1 ? Math.min(1, z + 0.1) : z * 1.2))}/>
       )}
       {!c.phone && c.hierarchical && (
         <Pill less={c.tr('graph.spread_less')} more={c.tr('graph.spread_more')} title={c.tr('graph.spread_ws')} value={c.spreadWs}
           icon={<path d="M12 2.5l9 4.8-9 4.8-9-4.8z M3 11.8l9 4.8 9-4.8 M3 16.3l9 4.8 9-4.8"/>}
-          onLess={() => c.setSpreadWs((z) => z - 0.2)} onReset={() => c.setSpreadWs(() => 1)}
-          onMore={() => c.setSpreadWs((z) => z + 0.2)}/>
+          onLess={() => c.setSpreadWs((z) => (z > 1 ? Math.max(1, z / 1.2) : z - 0.1))} onReset={() => c.setSpreadWs(() => 1)}
+          onMore={() => c.setSpreadWs((z) => (z < 1 ? Math.min(1, z + 0.1) : z * 1.2))}/>
       )}
       {c.hierarchical && <LevelToggle c={c}/>}
       {c.viewToggle}
@@ -383,16 +383,16 @@ function PhoneControls({ c }: { c: ControlsProps }) {
             <span className="eco-gphonemenu__label">{c.tr('graph.spread_nodes')}</span>
             <Pill less={c.tr('graph.spread_less')} more={c.tr('graph.spread_more')} title={c.tr('graph.spread_nodes')} value={c.spreadNodes}
               icon={<path d="M2 12h20 M6 8l-4 4 4 4 M18 8l4 4-4 4"/>}
-              onLess={() => c.setSpreadNodes((z) => z - 0.2)} onReset={() => c.setSpreadNodes(() => 1)}
-              onMore={() => c.setSpreadNodes((z) => z + 0.2)}/>
+              onLess={() => c.setSpreadNodes((z) => (z > 1 ? Math.max(1, z / 1.2) : z - 0.1))} onReset={() => c.setSpreadNodes(() => 1)}
+              onMore={() => c.setSpreadNodes((z) => (z < 1 ? Math.min(1, z + 0.1) : z * 1.2))}/>
           </div>
           {c.hierarchical && (
             <div className="eco-gphonemenu__row">
               <span className="eco-gphonemenu__label">{c.tr('graph.spread_ws')}</span>
               <Pill less={c.tr('graph.spread_less')} more={c.tr('graph.spread_more')} title={c.tr('graph.spread_ws')} value={c.spreadWs}
                 icon={<path d="M12 2.5l9 4.8-9 4.8-9-4.8z M3 11.8l9 4.8 9-4.8 M3 16.3l9 4.8 9-4.8"/>}
-                onLess={() => c.setSpreadWs((z) => z - 0.2)} onReset={() => c.setSpreadWs(() => 1)}
-                onMore={() => c.setSpreadWs((z) => z + 0.2)}/>
+                onLess={() => c.setSpreadWs((z) => (z > 1 ? Math.max(1, z / 1.2) : z - 0.1))} onReset={() => c.setSpreadWs(() => 1)}
+                onMore={() => c.setSpreadWs((z) => (z < 1 ? Math.min(1, z + 0.1) : z * 1.2))}/>
             </div>
           )}
           {c.hierarchical && (

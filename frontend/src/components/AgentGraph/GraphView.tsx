@@ -405,11 +405,12 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
     if (!el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      // En modo exploración desplazar (dos dedos en el trackpad) recorre el universo en cualquier
-      // dirección; el pellizco (llega con ctrlKey) sigue haciendo zoom. En 2D la rueda es zoom.
+      // En modo exploración, dos dedos en el trackpad: arriba/abajo inclina la perspectiva y
+      // hacia los lados recorre el universo (arrastrar lo mueve en cualquier dirección). El
+      // pellizco (llega con ctrlKey) sigue haciendo zoom. En 2D la rueda es zoom.
       if (exploreRef.current && !e.ctrlKey) {
-        const z = cssZoom();
-        setPan((p) => ({ x: p.x - e.deltaX / z, y: p.y - e.deltaY / z }));
+        if (Math.abs(e.deltaY) >= Math.abs(e.deltaX)) motion.tiltBy(e.deltaY * 0.0035);
+        else { const z = cssZoom(); setPan((p) => ({ ...p, x: p.x - e.deltaX / z })); }
         return;
       }
       prefs.setViewScale((z) => z * (1 - e.deltaY * 0.0015));
