@@ -2,8 +2,10 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 // Vista dividida del detalle de una bubble: hasta DOS paneles abiertos a la
 // vez. El primero de `open` va a la izquierda (o arriba); `ratio` es su parte
-// del espacio. El panel fijado se queda cuando se elige un tercero.
-export type SplitState<T extends string> = { open: T[]; ratio: number; pinned: T | null };
+// del espacio. Elegir un tab reemplaza el panel; el split se abre aparte.
+// `group`: par unido con el candado. Sigue en la barra como un solo tab
+// aunque se esté viendo otro panel; elegirlo vuelve a abrir los dos.
+export type SplitState<T extends string> = { open: T[]; ratio: number; group: T[] | null };
 export type SplitDir = 'row' | 'column';
 
 export const SPLIT_MIN_RATIO = 0.2;
@@ -27,28 +29,30 @@ function loadSplit<T extends string>(bubbleId: string, valid: ReadonlyArray<T>, 
         ? [...new Set(parsed.open.filter(isValid))].slice(0, MAX_OPEN)
         : [];
       if (open.length > 0) {
+        const group = Array.isArray(parsed.group) ? [...new Set(parsed.group.filter(isValid))] : [];
+        const groupOk = group.length === 2 && (open.length === 1 ? !group.includes(open[0]) : open.every((x) => group.includes(x)));
         return {
           open,
+          group: groupOk ? (open.length === 2 ? open : group) : null,
           ratio: typeof parsed.ratio === 'number' && Number.isFinite(parsed.ratio) ? clampRatio(parsed.ratio) : 0.5,
-          pinned: isValid(parsed.pinned) && open.includes(parsed.pinned) ? parsed.pinned : null,
         };
       }
     }
     // Clave anterior a la vista dividida: un solo tab por bubble.
     const legacy = window.localStorage.getItem(`eco.detail.tab.${bubbleId}`);
-    if (isValid(legacy)) return { open: [legacy], ratio: 0.5, pinned: null };
+    if (isValid(legacy)) return { open: [legacy], ratio: 0.5, group: null };
   } catch { /* noop */ }
-  return { open: [fallback], ratio: 0.5, pinned: null };
+  return { open: [fallback], ratio: 0.5, group: null };
 }
 
-// Abre `id`. Con lugar libre se suma; con los dos ocupados reemplaza al que
-// NO está fijado (el segundo si no hay ninguno fijado).
+// Muestra `id`. En un split sin candado reemplaza al segundo panel (el
+// primero es el ancla). Uno con candado queda en la barra y `id` se ve solo;
+// pedir uno de sus paneles lo vuelve a abrir entero.
 function withPanelShown<T extends string>(s: SplitState<T>, id: T, maxOpen: number): SplitState<T> {
   if (s.open.includes(id)) return s;
-  if (maxOpen <= 1) return { ...s, open: [id], pinned: null };
-  if (s.open.length < maxOpen) return { ...s, open: [...s.open, id] };
-  const out = s.open[0] === s.pinned ? 1 : s.open[1] === s.pinned ? 0 : 1;
-  return { ...s, open: s.open.map((x, i) => (i === out ? id : x)) };
+  if (maxOpen > 1 && s.group?.includes(id)) return { ...s, open: s.group };
+  if (maxOpen > 1 && s.open.length === 2 && !s.group) return { ...s, open: [s.open[0], id] };
+  return { ...s, open: [id] };
 }
 
 export function useSplitPanels<T extends string>(
@@ -65,26 +69,29 @@ export function useSplitPanels<T extends string>(
     setState((s) => withPanelShown(s, id, maxOpen));
   }, [maxOpen]);
 
-  // Clic en un tab: abre el panel, o lo cierra si ya estaba (nunca el último).
-  const toggle = useCallback((id: T) => {
-    setState((s) => {
-      if (!s.open.includes(id)) return withPanelShown(s, id, maxOpen);
-      if (maxOpen <= 1 || s.open.length <= 1) return s;
-      return { ...s, open: s.open.filter((x) => x !== id), pinned: s.pinned === id ? null : s.pinned };
-    });
+  // Abre `id` como segundo panel, al lado del primero.
+  const splitWith = useCallback((id: T) => {
+    setState((s) => (maxOpen < 2 || s.open.includes(id) ? s : { ...s, open: [s.open[0], id], group: null }));
   }, [maxOpen]);
 
-  const togglePin = useCallback((id: T) => {
-    setState((s) => ({ ...s, pinned: s.pinned === id ? null : id }));
+  // Cierra el split y deja solo `id`.
+  const only = useCallback((id: T) => {
+    setState((s) => ({ ...s, open: [id], group: null }));
   }, []);
 
-  // Pin de un tab cerrado: lo abre y lo deja fijado.
-  const showPinned = useCallback((id: T) => {
-    setState((s) => ({ ...withPanelShown(s, id, maxOpen), pinned: id }));
+  const setLocked = useCallback((locked: boolean) => {
+    setState((s) => {
+      if (!locked) return { ...s, group: null };
+      return s.open.length === 2 ? { ...s, group: s.open } : s;
+    });
+  }, []);
+
+  const showGroup = useCallback(() => {
+    setState((s) => (s.group && maxOpen > 1 ? { ...s, open: s.group } : s));
   }, [maxOpen]);
 
   const swap = useCallback(() => {
-    setState((s) => (s.open.length < 2 ? s : { ...s, open: [...s.open].reverse(), ratio: 1 - s.ratio }));
+    setState((s) => (s.open.length < 2 ? s : { ...s, open: [...s.open].reverse(), group: s.group ? [...s.open].reverse() : null, ratio: 1 - s.ratio }));
   }, []);
 
   const setRatio = useCallback((v: number) => {
@@ -94,7 +101,8 @@ export function useSplitPanels<T extends string>(
   // Sin lugar para dos (teléfono) solo se muestra el primero; el estado
   // guardado se conserva para cuando vuelva a haber espacio.
   const open = allowSplit ? state.open : state.open.slice(0, 1);
-  return { open, ratio: state.ratio, pinned: allowSplit ? state.pinned : null, show, toggle, togglePin, showPinned, swap, setRatio };
+  const group = allowSplit ? state.group : null;
+  return { open, ratio: state.ratio, group, show, splitWith, only, setLocked, showGroup, swap, setRatio };
 }
 
 // Orientación del split, global para todas las bubbles. Store de módulo: hay

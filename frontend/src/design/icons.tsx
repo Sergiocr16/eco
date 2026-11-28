@@ -130,6 +130,9 @@ export const IconAgent = (p: IconProps) => (
 export const IconLock = (p: IconProps) => (
   <Base {...p}><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 018 0v4"/></Base>
 );
+export const IconLockOpen = (p: IconProps) => (
+  <Base {...p}><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 017.5-2"/></Base>
+);
 export const IconWave = (p: IconProps) => (
   <Base {...p}><path d="M2 12h2M22 12h-2M6 8v8M10 4v16M14 6v12M18 9v6"/></Base>
 );

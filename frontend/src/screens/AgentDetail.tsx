@@ -33,7 +33,7 @@ import {
   IconTerminal, IconLayers, IconGlobe, IconCpu,
   IconCheck, IconX, IconGithub, IconEdit,
   IconAgent, IconFolder, IconArchive, IconNewWindow,
-  IconPin, IconSwap, IconSplitH, IconSplitV, IconBranch, IconZap, IconChevD, IconChevU, IconChevL,
+  IconSwap, IconLock, IconLockOpen, IconSplitH, IconSplitV, IconBranch, IconZap, IconChevD, IconChevU, IconChevL,
   type IconProps,
 } from '@/design/icons';
 import type { Bubble } from '@/lib/types';
@@ -207,6 +207,17 @@ export function AgentDetail({
   const split = useSplitPanels<Tab>(bubble.id, ALL_TABS, 'terminal', !isPhone || compact);
   const splitDir = useSplitDir();
   const hasSplit = split.open.length === 2;
+  const canSplit = !isPhone || compact;
+  // Se tocó el ícono de split del tab activo: el próximo tab que se elija se
+  // abre al lado en vez de reemplazarlo. Solo en memoria.
+  const [splitPicking, setSplitPicking] = useState(false);
+  const picking = splitPicking && canSplit && !hasSplit && !split.group;
+  useEffect(() => {
+    if (!picking) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setSplitPicking(false); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [picking]);
   useAutoOpenDevPage(bubble.id);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
@@ -280,17 +291,45 @@ export function AgentDetail({
     if (takeBrowserShow(bubble.id)) split.show('browser');
   }, [bubble.id, split.show]);
 
-  const tabButtons = tabOrder.map((id) => {
+  // Con dos paneles los dos tabs se funden en una sola píldora, en el lugar
+  // del que venga primero en el orden: ícono del primero | tab del segundo.
+  const locked = !!split.group;
+  const pair = split.group ?? (hasSplit ? split.open : null);
+  const renderTab = (id: Tab, role: 'single' | 'anchor' | 'second') => {
           const def = TAB_DEFS[id];
           const badge = id === 'git' ? filesChanged.length : undefined;
+          const isOpen = split.open.includes(id);
+          const onClick = () => {
+            if (role !== 'single') {
+              if (!hasSplit) split.showGroup();
+              else if (!locked) split.only(id);
+              return;
+            }
+            if (picking) {
+              setSplitPicking(false);
+              if (!isOpen) split.splitWith(id);
+              return;
+            }
+            if (!isOpen) split.show(id);
+          };
+          const trail = role === 'second'
+            ? {
+              icon: locked ? IconLock : IconLockOpen, on: locked,
+              title: locked ? tr('detail.split.unlock') : tr('detail.split.lock'),
+              run: () => split.setLocked(!locked),
+            }
+            : role === 'single' && canSplit && isOpen && !picking && !locked
+              ? { icon: IconSplitH, on: false, title: tr('detail.split.open'), run: () => setSplitPicking(true) }
+              : undefined;
           return (
             <TabBtn
               key={id}
               tabId={id}
-              active={split.open.includes(id)}
-              onClick={() => split.toggle(id)}
-              pinned={split.pinned === id}
-              onTogglePin={isPhone && !compact ? undefined : () => (split.open.includes(id) ? split.togglePin(id) : split.showPinned(id))}
+              active={role === 'single' ? isOpen : hasSplit}
+              onClick={onClick}
+              compact={role === 'anchor' || (picking && isOpen)}
+              trail={trail}
+              compactTitle={picking ? tr('detail.split.cancel') : undefined}
               label={def.labelKey === 'Git' ? 'Git' : tr(def.labelKey)}
               icon={def.icon}
               badge={badge}
@@ -317,7 +356,18 @@ export function AgentDetail({
               }}
             />
           );
-        });
+  };
+  const groupAt = pair ? tabOrder.find((id) => pair.includes(id)) : undefined;
+  const tabButtons = tabOrder.map((id) => {
+    if (!pair || !pair.includes(id)) return renderTab(id, 'single');
+    if (id !== groupAt) return null;
+    return (
+      <div key="split-group" className={`eco-tabgroup${hasSplit ? '' : ' is-off'}`}>
+        {renderTab(pair[0], 'anchor')}
+        {renderTab(pair[1], 'second')}
+      </div>
+    );
+  });
 
   // Estilo del hueco de cada panel. Los paneles son hermanos en orden FIJO en
   // el DOM y se acomodan con `order`: mover el nodo de un <webview> lo recarga.
@@ -734,15 +784,16 @@ type FileChange = { path: string; change: string; agent: string; unstaged?: bool
 
 function TabBtn({
   active, onClick, label, icon: Icon, badge, iconOnly = false,
-  pinned = false, onTogglePin,
+  compact = false, trail, compactTitle,
   tabId, dragOver, onDragStart, onDragEnd, onDragOver, onDragLeave, onDrop,
 }: {
   active: boolean; onClick: () => void; label: string; icon: (p: IconProps) => JSX.Element; badge?: number;
   iconOnly?: boolean;
-  // Fijado: se queda al elegir un tercer panel. `onTogglePin` viene siempre
-  // que la pantalla admite dos paneles; en un tab cerrado lo abre y lo fija.
-  pinned?: boolean;
-  onTogglePin?: () => void;
+  // Comprimido: solo el ícono, en color de acento (ancla del split).
+  compact?: boolean;
+  // Acción al final del tab: abrir el split, o el candado del grupo.
+  trail?: { icon: (p: IconProps) => JSX.Element; title: string; on: boolean; run: () => void };
+  compactTitle?: string;
   tabId?: string;
   dragOver?: boolean;
   onDragStart?: () => void;
@@ -752,8 +803,7 @@ function TabBtn({
   onDrop?: () => void;
 }) {
   const t = useTokens();
-  const tr = useT();
-  const showPin = pinned && active;
+  const bare = iconOnly || compact;
   return (
     <button
       type="button"
@@ -779,35 +829,35 @@ function TabBtn({
         e.preventDefault();
         onDrop?.();
       }}
-      title={iconOnly ? label : undefined}
-      aria-label={iconOnly ? label : undefined}
-      className={`eco-tab${active ? ' is-on' : ''}`}
+      title={compact ? (compactTitle ?? label) : iconOnly ? label : undefined}
+      aria-label={bare ? label : undefined}
+      className={`eco-tab${active ? ' is-on' : ''}${compact ? ' is-compact' : ''}`}
       style={{
         position: 'relative',
-        ...(iconOnly ? { padding: '0 13px' } : null),
+        ...(bare ? { padding: '0 13px' } : null),
         boxShadow: dragOver
           ? `inset 3px 0 0 ${t.accent}`
           : undefined,
       }}
     >
-      <Icon size={iconOnly ? 17 : 14}/>
-      {!iconOnly && label}
-      {badge != null && badge > 0 && (
+      <Icon size={bare ? 17 : 14}/>
+      {!bare && label}
+      {!compact && badge != null && badge > 0 && (
         <span className="eco-mono" style={{ fontSize: 11.5 }}>{badge}</span>
       )}
-      {onTogglePin && (
+      {trail && (
         <span
           role="button"
           tabIndex={0}
-          title={showPin ? tr('detail.split.unpin') : tr('detail.split.pin')}
-          aria-label={showPin ? tr('detail.split.unpin') : tr('detail.split.pin')}
-          aria-pressed={showPin}
-          onClick={(e) => { e.stopPropagation(); onTogglePin(); }}
+          title={trail.title}
+          aria-label={trail.title}
+          aria-pressed={trail.on}
+          onClick={(e) => { e.stopPropagation(); trail.run(); }}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); onTogglePin(); }
+            if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); trail.run(); }
           }}
-          className={`eco-tab__pin${showPin ? ' is-pinned' : ''}`}>
-          <IconPin size={13}/>
+          className={`eco-tab__split${trail.on ? ' is-on' : ''}`}>
+          <trail.icon size={13}/>
         </span>
       )}
     </button>
