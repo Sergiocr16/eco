@@ -1,6 +1,6 @@
 # Eco
 
-Local-first desktop app for orchestrating parallel coding agents — **Claude Code** and **OpenAI Codex** — on **macOS Apple Silicon**, **Windows x64**, and **Linux** (experimental). Each agent is an isolated "bubble" with its own git worktree, real terminal, file editor, dev server, and embedded browser. Your code and compute stay on your machine; identity and agent state sync through Firebase. Distributed as a native `.dmg` (~112 MB) on macOS and an NSIS `.exe` (~96 MB) on Windows, built with Electron 33; the Windows build auto-updates via `electron-updater`.
+Local-first desktop app for orchestrating parallel coding agents — **Claude Code** and **OpenAI Codex** — on **macOS Apple Silicon**, **Windows x64**, and **Linux** (experimental). Each agent is an isolated "bubble" with its own git worktree, real terminal, file editor, dev server, and embedded browser. Your code and compute stay on your machine; identity and agent state sync through Firebase. Distributed as a native `.dmg` (~112 MB) on macOS and an NSIS `.exe` (~96 MB) on Windows, built with Electron 44; the Windows build auto-updates via `electron-updater`.
 
 ```
         ┌───────────────────────────────────────┐
@@ -33,7 +33,7 @@ Local-first desktop app for orchestrating parallel coding agents — **Claude Co
 7. [Build the installer](#build)
 8. [Project structure](#structure)
 9. [Feature tour](#tour)
-10. [Terminal dictation](#voice)
+10. [Voice — removed](#voice)
 11. [Skills](#skills)
 12. [Privacy & security](#privacy)
 13. [Tech stack](#stack)
@@ -94,7 +94,6 @@ Eco runs on two planes. The **local plane** does all the heavy lifting and never
 - **Multi-user via Firebase** — sign in with email + password. The admin creates teammates in-app; Firestore Security Rules isolate each user's data. Roles (admin/member) live in Firestore, not in the client.
 - **Cross-device state** — bubbles, categories, notes, review state and theme live in Firestore and sync live across your devices. Log in from any machine and find your work, with offline persistence for the first paint.
 - **Local PIN lock** — an optional quick-unlock PIN that locks/unlocks an existing Firebase session on the device (it is a convenience lock, not account auth).
-- **Terminal dictation** — optional "Hablar a la terminal" button dictates into the PTY. On-device STT in the packaged macOS app (Apple Speech), Web Speech in the browser. The mic only runs while you're dictating.
 - **Cursor-style review** — agent edits freely; you review diffs after with amber/green dots, accept/revert by hunk or by file. Opt-in toggle.
 - **Diff viewer with merge view** — full file shown side-by-side with diffs highlighted (`@codemirror/merge`), sync scroll, collapse unchanged regions on/off, per-chunk navigation + Accept/Reject in review mode.
 - **FilesPanel** — mini-VS-Code per bubble: lazy gitignore-aware tree (**virtualized** for large repos), CodeMirror 6 editor with a **fixed multi-color IDE syntax palette**, indent guides, rainbow bracket pairs, a clickable path breadcrumb, and file-type icons. `Cmd+P` Quick Open (fuzzy, match-highlighted), `Cmd+Shift+F` global search (ripgrep, match-highlighted), **find usages** (Cmd/Ctrl+click or Shift+F12 — textual whole-word search of the symbol), save with conflict detection, image preview, and an **"↗ IDE" button** to open the current file at the exact line in VSCode / IntelliJ / WebStorm / Cursor. Eco has no built-in debugger or LSP — set breakpoints in the external IDE; find-usages is textual, not semantic.
@@ -112,7 +111,7 @@ Eco runs on two planes. The **local plane** does all the heavy lifting and never
 - **Obsidian integration** — save the current bubble as a `.md` note in your vault.
 - **Onboarding wizard** — multi-step setup on first run (language, theme, Claude auth, GitHub, workspace, Obsidian).
 - **Bilingual** — Spanish ⇄ English UI. Detects system language; switch from Settings. Backend errors come with stable codes; the frontend translates.
-- **Themes** — 14 curated themes (9 dark + 5 light) plus "follow system", each with a signature accent hue. `glassEffect` helper for Liquid Glass styling.
+- **Themes** — light and dark, plus "follow system". Flat surfaces, no glass or blur; the design standard lives in `DESIGN.md`.
 
 ---
 
@@ -126,7 +125,6 @@ Eco runs on two planes. The **local plane** does all the heavy lifting and never
 - **A Firebase project** (Auth with Email/Password enabled + Firestore). The default project id used by the dev scripts is `aditum-eco`. The web config values go into `frontend/.env.local`; the backend only needs the project id to verify ID tokens. See [Configuration](#configuration).
 - **git** (worktrees, branches).
 - **`gh` (GitHub CLI)** — required for the **PRs sub-tab** of the Git panel. Without `gh`, the Changes/History sub-tabs work fine but `PRs` shows `pr.gh_missing`. Install with `brew install gh` (macOS) or `winget install GitHub.cli` (Windows). The GitHub PAT you save in Settings is injected as `GH_TOKEN` — it does NOT replace the `gh` binary.
-- Optional (macOS only): **Xcode Command Line Tools** to rebuild the Swift dictation CLI (`eco-stt`). **Terminal dictation is macOS-only** — the button is hidden elsewhere.
 
 ---
 
@@ -216,7 +214,7 @@ npm run dmg                       # alias for dist:mac
 # → release/mac-arm64/Eco.app     (~296 MB installed)
 ```
 
-The `.dmg` is unsigned (`identity: null`) — fine for personal use. To distribute, add Apple Developer ID code signing + notarization. If you modified the Swift dictation CLI (`eco-stt`), run `./electron/native/build.sh` first.
+The `.dmg` is unsigned (`identity: null`) — fine for personal use. To distribute, add Apple Developer ID code signing + notarization.
 
 **Windows** (NSIS `.exe`), from a Windows machine with PowerShell:
 
@@ -269,7 +267,7 @@ eco/
 │
 ├── backend/                   ← Node + Express + node-pty + git/dev-server/files ops (OS seam: src/platform.ts)
 ├── frontend/                  ← Vite + React + TS + Motion + Tailwind v4 (Firebase client SDK)
-├── electron/                  ← Electron 44 wrapper + electron-builder.config.cjs + Swift dictation CLI (eco-stt, macOS)
+├── electron/                  ← Electron 44 wrapper + electron-builder.config.cjs
 ├── mcp-server/                ← standalone MCP stdio server (create/list bubbles from Claude Code or Codex)
 ├── .github/workflows/         ← release-win.yml (tag-driven NSIS build + GitHub Release for auto-update)
 │
@@ -342,7 +340,15 @@ When a bubble is no longer active but you don't want to lose its state, archive 
 
 ### Dashboard
 
-Three views: **Grid** (Liquid Glass cards), **Kanban** (by state: Active / Waiting / Inactive / Shell open / Done / Error), **Graph** (nodes floating around the Eco hub with data particles when an agent is running/thinking/executing). The right rail shows recent agents, active folders, and quick stats.
+Three views, with a search bar and a category **focus** filter shared by all of them:
+
+- **Grid** — cards grouped by project, in the same order as the sidebar (projects in the order you set, agents by category). Arrows on each project header reorder projects; on a phone the last opened agent goes first inside each project.
+- **Kanban** — one board per category; drag a card to another board to change its category, drag a header to reorder categories.
+- **Graph** — Eco at the center, projects around it and agents around each project, with a gap between categories. Tools (terminal, browser, server…) are small moons orbiting each agent. While an agent works, particles travel Eco → project → agent and the agent glows when they arrive.
+
+**Explore mode** (rocket button in the graph) turns the graph into a 3D scene you navigate like a map: drag or scroll to move, Shift + drag (or two fingers) to tilt, pinch to zoom. Double-click a project or an agent to fly to it; an agent seen up close shows its moons with icons and a one-sentence description of what it is working on, generated with `claude -p` from its transcript (`GET /bubble/describe`, cached in `~/.eco/bubble-descriptions.json`). In explore mode double-click only navigates — open the agent from its card.
+
+The sidebar lists agents by project and category; drag an agent onto another of the same category to set a manual order (stored per device), in both the expanded and the collapsed sidebar.
 
 **Admin "all users" mode**: an admin sees a **My agents / All users** toggle (members don't). In "All users" the three views switch to the whole team's agents — Grid groups them by owner, Kanban tags each card with its owner, Graph clusters by user. Other users' agents are read-only.
 
@@ -364,23 +370,14 @@ The terminal is the interesting part. Touch scrolling is implemented in Eco (xte
 
 ### Onboarding
 
-First launch shows a multi-step wizard: welcome, language, appearance (theme + accent), Claude auth (CLI or API key), GitHub PAT (optional), workspace folder, Obsidian vault (optional), done. Skippable per step. The `eco.onboarded` flag prevents re-showing.
+First launch shows a multi-step wizard: welcome, language, appearance (theme), Claude auth (CLI or API key), GitHub PAT (optional), workspace folder, Obsidian vault (optional), done. Skippable per step. The `eco.onboarded` flag prevents re-showing.
 
 ---
 
 <a id="voice"></a>
-## 10. Terminal dictation
+## 10. Voice — removed
 
-The only voice feature in Eco. Voice commands, the wake word, and TTS were removed.
-
-1. Open a bubble.
-2. Press **"Hablar a la terminal"** in the header. macOS asks for Microphone + Speech Recognition the first time (in the `.dmg`).
-3. Speak. The transcription accumulates in the **DictationBar** above the panels.
-4. **"Enviar a terminal"** writes the text into the main PTY (no Enter — you review before running). **"Limpiar"** clears the buffer, **"Cancelar"** stops dictation.
-
-In the `.dmg`, STT runs on-device via Apple Speech (`eco-stt`), so audio never leaves the Mac; in browser dev it uses the Web Speech API. The mic is off until you press the button. **Terminal dictation is macOS-only** — the button is hidden on Windows and Linux.
-
-Implementation: `frontend/src/hooks/useVoice.ts` (capture) → `App.tsx:startTerminalDictation` / `sendDictationToTerminal` → `lib/pty-bridge.ts:writeToBubblePty`.
+Eco has no voice features. Voice commands, the wake word, TTS and terminal dictation were all removed.
 
 ---
 
@@ -413,7 +410,6 @@ Install the Claude registration from Settings → Integrations too. See [CLAUDE.
 ## 12. Privacy & security
 
 - **Your code never leaves your machine.** Worktrees, terminals, dev servers, file edits and git operations run in the local backend on `127.0.0.1`. The cloud only holds identity and agent metadata.
-- **Audio never leaves your machine.** Terminal dictation STT is on-device (Apple Speech in the `.dmg`, Web Speech in browser dev). The mic only runs while you're actively dictating.
 - **Identity via Firebase Auth.** Login is email + password. The frontend sends the Firebase **ID token** as a Bearer header to the local backend and as the `eco.idtoken.<jwt>` WebSocket subprotocol. The backend verifies it **statelessly** against Google's public JWKS (no service account) and never trusts a client-supplied user id.
 - **Authorization lives in Firestore Security Rules** (`firestore.rules`): each document carries an `ownerId`; members read/write only their own data; admins (role stored in `users/<uid>.role`, never a self-set field) get global read; the audit log is append-only. The local backend deliberately makes no authorization decisions — it serves one machine.
 - **Local PIN lock** is a convenience layer (SHA-256, device-local) that locks/unlocks an existing Firebase session. It is not account authentication.
@@ -437,13 +433,12 @@ Run the backend security suite with `npm run test:security` and the Firestore ru
 | Identity & cloud state | Firebase 13 (Auth email/password + Firestore client SDK with offline persistence); `firestore.rules` as the authorization boundary |
 | Embedded browser | Chromium `<webview>` with a persisted per-bubble partition |
 | Terminal | xterm.js 6 + addon-fit + addon-web-links + node-pty (real PTY) |
-| Terminal dictation | Swift CLI (`eco-stt`) + Apple `SFSpeechRecognizer` on-device · PCM capture via Web Audio API → WAV PCM16 (.dmg) · Web Speech API (browser) |
 | Editor | CodeMirror 6 with lazy `@codemirror/language-data` packs + `@codemirror/merge` diff view |
 | Agents | `claude` (Claude Code) + `codex` (OpenAI Codex) CLIs, run as real processes in per-bubble PTYs; provider auth (CLI session or API key) in Settings → Agents & API |
 | Backend | Node 20.19+ (Electron's Node 24 when packaged), Express 5, ws 8, node-pty 1.1, Zod 4, helmet 8, `jose` 6 (Firebase ID-token verification), `@vscode/ripgrep` (global search) |
 | Auto-update | `electron-updater` → GitHub Releases (Windows); tag-driven CI (`release-win.yml`) |
 | i18n | Custom TS dictionary, bilingual ES/EN, no external lib |
-| Theme | 14 themes (9 dark + 5 light) + system, `oklch()` accents + `glassEffect` helper |
+| Theme | Light / dark + system; CSS variables and shared `eco-*` classes (`frontend/src/design/eco.css`) |
 
 > `@node-rs/argon2` and `bip39` remain in the backend but power only the dormant local-PIN auth path; the live identity path is Firebase. See [CLAUDE.md Appendix D](./CLAUDE.md#multitenant).
 
@@ -465,7 +460,6 @@ Run the backend security suite with `npm run test:security` and the Firestore ru
 - Branch picker (list / checkout / pull / fetch / rename) + Commit with AI (preview editable)
 - Git tab (Changes / History / PRs) with cherry-pick, revert, hard-reset guard, op-in-progress banner
 - Side-by-side merge-view diff + Cursor-style post-edit review (opt-in)
-- **Terminal dictation** — on-device STT (Swift CLI `eco-stt` + Apple Speech in the `.dmg`, Web Speech in browser); audio never leaves the Mac
 - **FilesPanel** with lazy gitignore-aware tree, CodeMirror 6, Quick Open, global search, conflict detection, image preview, "↗ IDE" deep-link
 - **NotesPanel** with Claude `claude -p` summarizer (3-section markdown, 90 s timeout)
 - **Archiving** of bubbles (keeps worktree + branch, kills PTY/servers)
@@ -474,8 +468,8 @@ Run the backend security suite with `npm run test:security` and the Firestore ru
 - Per-agent **browser** + per-agent **dev server** (dual mode, auto-port, on-disk persistence + pgid re-adopt)
 - **Live dev logs via WS push** (`dev_log` batched every 80 ms) — no polling
 - Memory caps on every unbounded buffer (messages, server logs, devLog, xterm scrollback); animations paused when hidden
-- Bilingual ES/EN end-to-end (UI + backend error codes); 14 curated themes
-- Dashboard with Grid / Kanban / Graph views + admin "all users" mode
+- Bilingual ES/EN end-to-end (UI + backend error codes); light / dark themes
+- Dashboard with Grid / Kanban / Graph views, 3D explore mode with per-agent descriptions, + admin "all users" mode
 - **Admin console** — create / role / enable-disable / password reset (Firebase), team activity, append-only audit log (Firestore)
 - **Admin-defined server config + base branches per workspace** — set once by the admin; the ServerPanel is start/stop-only for members
 - **Server mode (remote web via Tailscale)** — `npm run serve:web` serves the built app over HTTPS on the tailnet; dev-server previews exposed per-port
@@ -486,7 +480,6 @@ Run the backend security suite with `npm run test:security` and the Firestore ru
 
 - Complete the migration so Firestore is the sole source of truth, deprecating the local doc-store fallback
 - Code signing (Apple notarization for the `.dmg` / Authenticode for the `.exe`) — required to enable macOS auto-update (Windows already updates)
-- Windows terminal dictation (would need a Windows STT helper to replace the macOS-only `eco-stt`)
 - Linux packaging hardening (the AppImage target is currently untested)
 
 ---

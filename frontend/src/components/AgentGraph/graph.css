@@ -1,0 +1,256 @@
+/* Grafo de agentes. Plano: bordes y rellenos, sin blur ni sombras difusas.
+   Los colores llegan como variables --g-* desde GraphView (paleta por modo). */
+
+.eco-graph {
+  position: relative; overflow: hidden; touch-action: none;
+  /* Tinte del acento centrado en eco (posición en --g-glow-x/y, la escribe
+     el bucle de animación) y viñeta del tono de tarjeta al fondo. La grilla va en ::before. */
+  background-color: var(--g-bg);
+  background-image:
+    radial-gradient(70% 60% at var(--g-glow-x, 50%) var(--g-glow-y, 46%), color-mix(in oklch, var(--g-accent) 9%, transparent) 0%, transparent 70%),
+    radial-gradient(120% 100% at 50% 45%, var(--g-node) 40%, color-mix(in oklch, var(--g-node) 55%, var(--g-bg)) 100%);
+  color: var(--g-text);
+  font-family: var(--g-sans);
+  user-select: none; -webkit-user-select: none;
+}
+/* Grilla de puntos que se difumina del centro hacia los bordes. Dentro de un proyecto
+   se inclina como un piso en perspectiva (--g-tilt, lo escribe el bucle de animación). */
+.eco-graph::before {
+  content: ''; position: absolute; inset: -30%; pointer-events: none;
+  background-image: radial-gradient(var(--g-grid) 1px, transparent 1.6px);
+  background-size: 24px 24px;
+  background-position: var(--g-grid-pos, 0 0);
+  transform: perspective(1100px) rotateX(var(--g-tilt, 0deg));
+  transform-origin: 50% 50%;
+  -webkit-mask-image: radial-gradient(ellipse 40% 37% at 50% 48%, #000 0%, rgba(0,0,0,.55) 45%, transparent 85%);
+  mask-image: radial-gradient(ellipse 40% 37% at 50% 48%, #000 0%, rgba(0,0,0,.55) 45%, transparent 85%);
+}
+/* Partículas: capas a distintas profundidades. El bucle de animación les escribe
+   el transform (siguen a eco con paralaje y crecen al acercarse la cámara). */
+.eco-gparticles-wrap { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.eco-gparticles-layer { position: absolute; inset: 0; transform-origin: 50% 50%; will-change: transform; }
+.eco-gparticles { position: absolute; left: 0; top: 0; overflow: visible; }
+/* Estrellas: titilan entre su brillo y un tercio (solo opacidad, barato de animar). */
+.eco-gstar { opacity: var(--o); animation: eco-gtwinkle 6s ease-in-out infinite; }
+@keyframes eco-gtwinkle { 0%, 100% { opacity: var(--o); } 50% { opacity: calc(var(--o) * .3); } }
+.eco-gworld { position: absolute; left: 0; top: 0; width: 0; height: 0; transform-origin: 0 0; will-change: transform; }
+.eco-gfade-stop { transition: stop-opacity 700ms ease; }
+/* Contenedor de un agente (nodo, pip, nombre, satélites): el bucle lo mueve en bloque al orbitar. */
+.eco-gorbit, .eco-gorbit-p { position: absolute; left: 0; top: 0; width: 0; height: 0; }
+/* Mientras el sistema orbita, los agentes del lado lejano pasan detrás del proyecto (z 50–100) y los cercanos delante (100–150). */
+.eco-gnode[data-breath="proj"] { z-index: 100; }
+.eco-gexit { z-index: 160; }
+.eco-gedges { position: absolute; left: 0; top: 0; width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+
+.eco-gnode {
+  position: absolute; box-sizing: border-box; padding: 0; margin: 0;
+  appearance: none; -webkit-appearance: none;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--g-node); border: 1px solid var(--g-border);
+  color: var(--c); cursor: pointer; font-family: inherit;
+  transition: border-color 250ms ease, transform 250ms ease;
+}
+.eco-gnode:hover { border-color: var(--c) !important; transform: scale(1.04); }
+.eco-gnode.is-sel { border-color: var(--c) !important; }
+.eco-gnode:focus-visible { outline: 2px solid var(--g-text); outline-offset: 6px; }
+.eco-gnode--hub { border: 1.5px solid var(--c); }
+.eco-ghub-word { position: relative; font-size: 40px; font-weight: 300; line-height: 1; color: var(--g-text); }
+/* Brillo del centro de eco: degradado radial plano; su opacidad y escala las mueve la respiración. */
+.eco-ghub-glow {
+  position: absolute; inset: 14%; border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--c) 35%, transparent) 0%, color-mix(in srgb, var(--c) 10%, transparent) 45%, transparent 70%);
+  opacity: .3;
+}
+.eco-ginit { font-size: 22px; font-weight: 600; line-height: 1; }
+
+.eco-gsat { background: var(--c); border: none; }
+.eco-gsat:hover { transform: scale(1.08); }
+.eco-gsat.is-sel { border: none; }
+.eco-gsat.has-ring { box-shadow: 0 0 0 5px color-mix(in srgb, var(--c) 28%, transparent); }
+.eco-gsat:focus-visible { outline-offset: 3px; }
+/* Lunas: cada herramienta del agente es un punto de su color sobre un anillo fino. */
+.eco-gmoon { box-shadow: 0 0 0 1.5px var(--g-bg); }
+.eco-gmoon.has-ring { box-shadow: 0 0 0 1.5px var(--g-bg), 0 0 0 4px color-mix(in srgb, var(--c) 35%, transparent); }
+.eco-gmoon:hover { transform: scale(1.5); }
+.eco-gmoon-icon { display: flex; align-items: center; justify-content: center; color: var(--g-bg); opacity: var(--mz, 0); pointer-events: none; }
+.eco-gmoonring {
+  position: absolute; box-sizing: border-box; border-radius: 50%; pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--g-text) 14%, transparent);
+}
+/* Con la cámara inclinada la mitad de abajo del anillo es la cercana: se dibuja sobre la burbuja. */
+.eco-gmoonring.is-back { clip-path: inset(0 0 50% 0); }
+.eco-gmoonring.is-front { clip-path: inset(50% 0 0 0); }
+
+.eco-gicon { position: relative; display: block; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; }
+
+.eco-gpip {
+  position: absolute; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%;
+  border: 2px solid var(--g-bg); pointer-events: none;
+}
+.eco-gpip.is-blink { animation: eco-gblink 2s ease-in-out infinite; }
+@keyframes eco-gblink { 0%, 100% { opacity: .45; } 50% { opacity: 1; } }
+
+.eco-glabel {
+  position: absolute; width: 220px; text-align: center; font-size: 14px; font-weight: 600; color: var(--g-label);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none;
+  /* Borde fino del color del fondo (sin desenfoque): las líneas que pasan detrás no tapan el texto. */
+  text-shadow: 1px 0 0 var(--g-bg), -1px 0 0 var(--g-bg), 0 1px 0 var(--g-bg), 0 -1px 0 var(--g-bg);
+}
+.eco-glabel--strong { font-size: 16px; font-weight: 700; color: var(--g-label); }
+.eco-glabel--sub { font-size: 12px; font-weight: 500; color: var(--g-text-2); }
+
+.eco-gexit {
+  position: absolute; box-sizing: border-box; width: 32px; height: 32px; padding: 0; margin: 0;
+  border-radius: 50%; display: flex; align-items: center; justify-content: center;
+  background: var(--g-node); border: 1.5px solid var(--c); color: var(--c); cursor: pointer;
+  transition: transform 200ms ease;
+}
+.eco-gexit:hover { transform: scale(1.12); }
+.eco-gexit:focus-visible { outline: 2px solid var(--c); outline-offset: 3px; }
+
+/* Miniatura del panel de detalle: un planeta con lunas en una órbita inclinada (3D):
+   el anillo se ve en perspectiva y las lunas pasan por delante y por detrás del planeta. */
+.eco-gplanet { position: relative; width: 64px; height: 64px; flex: none; perspective: 260px; transform-style: preserve-3d; }
+.eco-gplanet-orbit {
+  position: absolute; inset: 0; border-radius: 50%; transform-style: preserve-3d;
+  transform: rotateX(68deg);
+}
+/* Un solo anillo inclinado cruza el plano del planeta y el navegador lo deja entero detrás:
+   cada mitad es su propio plano, una detrás (z < 0) y otra delante (z > 0). */
+.eco-gplanet-ring {
+  position: absolute; inset: 0; box-sizing: border-box; border-radius: 50%; pointer-events: none;
+  border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+}
+.eco-gplanet-ring.is-back { clip-path: inset(0 0 50% 0); transform: rotateX(68deg) translateZ(-0.5px); }
+.eco-gplanet-ring.is-front { clip-path: inset(50% 0 0 0); transform: rotateX(68deg) translateZ(0.5px); }
+.eco-gplanet-spin { position: absolute; inset: 0; transform-style: preserve-3d; animation: eco-gorbit 16s linear infinite; }
+.eco-gplanet-moon { position: absolute; left: 50%; top: 50%; width: 0; height: 0; transform-style: preserve-3d; }
+/* El punto se mantiene de frente a la cámara mientras su órbita gira e inclina. */
+.eco-gplanet-dot {
+  position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; border-radius: 50%;
+  border: 1.5px solid var(--g-node); box-sizing: border-box;
+  transform: rotateX(-68deg); animation: eco-gbillboard 16s linear infinite;
+}
+.eco-gplanet-body {
+  position: absolute; inset: 12px; box-sizing: border-box; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  background: var(--g-bg); border: 1.5px solid var(--c); color: var(--c);
+  transform: translateZ(0);
+}
+@keyframes eco-gorbit { to { transform: rotate(360deg); } }
+@keyframes eco-gbillboard { from { transform: rotateZ(0deg) rotateX(-68deg); } to { transform: rotateZ(-360deg) rotateX(-68deg); } }
+
+/* Capa fija sobre el lienzo: título, leyenda, detalle y controles. */
+.eco-gcard {
+  box-sizing: border-box; border-radius: 20px; border: 1px solid var(--g-card-border);
+  background: var(--g-node);
+}
+.eco-gkicker { font-family: var(--g-sans); font-size: 12px; letter-spacing: 0; color: var(--g-muted); }
+.eco-ghint { font-family: var(--g-sans); font-size: 12px; line-height: 1.35; color: var(--g-muted); display: flex; align-items: center; gap: 6px; }
+/* Encabezado sobre el grafo: un velo del color del fondo detrás del texto para que los nodos
+   que pasan por debajo no se mezclen con las letras. No bloquea el puntero. */
+.eco-gheader { z-index: 2; pointer-events: none; }
+.eco-gheader > * { pointer-events: auto; }
+.eco-gheader::before {
+  content: ''; position: absolute; z-index: -1; pointer-events: none;
+  inset: -40px -90px -36px -40px;
+  background: radial-gradient(ellipse 100% 100% at 0% 0%,
+    color-mix(in srgb, var(--g-bg) 92%, transparent) 0%,
+    color-mix(in srgb, var(--g-bg) 80%, transparent) 55%,
+    transparent 100%);
+}
+.eco-gbtn {
+  display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px;
+  border-radius: 999px; border: 1px solid var(--g-card-border); background: var(--g-node);
+  color: var(--g-text); font-family: var(--g-sans); font-size: 12px; cursor: pointer; white-space: nowrap;
+}
+.eco-gbtn:hover { border-color: var(--g-border); }
+.eco-gbtn:focus-visible { outline: 2px solid var(--g-text); outline-offset: 2px; }
+.eco-gbtn--crumb { height: 44px; padding: 0 16px; font-size: 14px; }
+.eco-gpill { display: flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--g-card-border); background: var(--g-node); }
+.eco-gpill-btn {
+  min-width: 26px; height: 26px; padding: 0 6px; border-radius: 999px; border: 0; background: transparent;
+  color: var(--g-text-2); display: flex; align-items: center; justify-content: center; cursor: pointer;
+  font-family: var(--g-sans); font-size: 11px; font-variant-numeric: tabular-nums;
+}
+.eco-gpill-btn:hover { color: var(--g-text); }
+/* Botón del modo exploración. */
+.eco-gseg__btn {
+  flex: 1; min-width: 34px; height: 26px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; cursor: pointer;
+  color: var(--g-text-2); font-family: var(--g-sans); font-size: 12px;
+}
+.eco-gseg__btn.is-on { background: var(--g-bg); color: var(--g-text); }
+.eco-gseg__btn:disabled { opacity: .4; cursor: default; }
+.eco-gseg__btn:focus-visible { outline: 2px solid var(--g-text); outline-offset: 1px; }
+.eco-gpill-icon { display: flex; width: 22px; justify-content: center; color: var(--g-muted); }
+
+@media (prefers-reduced-motion: reduce) {
+  .eco-gnode, .eco-gnode:hover, .eco-gsat:hover, .eco-gexit:hover { transform: none; }
+  .eco-gpip.is-blink { animation: none; }
+  .eco-gplanet-spin, .eco-gplanet-dot { animation: none; }
+  .eco-gstar { animation: none; }
+}
+
+/* Agente visto de cerca (3D): el bucle apaga el resto; los pulsos se ocultan. */
+.eco-graph.is-agent-zoom [data-pulse3d] { display: none; }
+.eco-gstub { animation: eco-gstub-in 600ms ease both; }
+@keyframes eco-gstub-in { from { opacity: 0; } to { opacity: 1; } }
+
+/* Cohete del modo exploración. Apagado: solo el contorno. Encendido: llama que titila y vibración. */
+.eco-grocket { width: 16px; height: 16px; overflow: visible; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.eco-grocket__flame { transform-box: view-box; transform-origin: 7.6px 16.4px; transition: opacity 250ms ease; }
+.eco-grocket__core { stroke: none; fill: transparent; }
+.eco-grocket.is-on { color: var(--g-accent); }
+.eco-grocket.is-on .eco-grocket__flame path:first-child { stroke: #F08A3E; fill: color-mix(in srgb, #F08A3E 45%, transparent); }
+.eco-grocket.is-on .eco-grocket__core { fill: #FFD27A; }
+.eco-grocket.is-on .eco-grocket__flame { animation: eco-gflame 180ms ease-in-out infinite alternate; }
+.eco-grocket.is-on .eco-grocket__body { animation: eco-gthrust 120ms linear infinite alternate; }
+@keyframes eco-gflame {
+  from { transform: scale(.8); opacity: .75; }
+  to { transform: scale(1.18) translate(-.6px, .6px); opacity: 1; }
+}
+@keyframes eco-gthrust {
+  from { transform: translate(0, 0); }
+  to { transform: translate(.35px, -.35px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .eco-grocket.is-on .eco-grocket__flame, .eco-grocket.is-on .eco-grocket__body { animation: none; }
+}
+
+/* Teléfono. */
+/* La miniatura del detalle a 3/4: misma órbita, menos espacio. */
+.eco-gplanet.is-small { zoom: .6; }
+/* Los botones del encabezado más bajos para no cubrir el grafo. */
+.eco-gheader.is-phone .eco-gheader__actions .eco-gbtn { height: 28px; padding: 0 10px; font-size: 12px; }
+/* Menú único de controles en el teléfono. */
+.eco-gphonemenu__btn { width: 40px; height: 40px; padding: 0; justify-content: center; border-radius: 999px; }
+.eco-gphonemenu {
+  position: absolute; right: 0; bottom: calc(100% + 8px); width: 248px; padding: 12px;
+  display: flex; flex-direction: column; gap: 10px; border-radius: 16px;
+}
+.eco-gphonemenu__row { display: flex; flex-direction: column; gap: 4px; }
+.eco-gphonemenu__label { font-size: 11.5px; color: var(--g-muted); padding-left: 2px; }
+.eco-gphonemenu__row > * { flex: 1; justify-content: space-between; }
+/* Descripción del agente en la tarjeta del detalle. */
+.eco-gdesc { margin-top: 4px; line-height: 1.4; color: var(--g-text-2); white-space: normal; overflow-wrap: anywhere; }
+/* Bandera al terminar de explorar: se clava, se despliega y ondea tres veces. */
+.eco-gflag { width: 1.15em; height: 1.15em; margin-right: 5px; vertical-align: -0.2em; overflow: visible; }
+.eco-gflag__pole { stroke: var(--g-text-2); stroke-width: 1.3; stroke-linecap: round; transform-box: view-box; transform-origin: 4px 15px; animation: eco-gflag-plant 420ms cubic-bezier(.3,1.5,.5,1) both; }
+.eco-gflag__ground { stroke: var(--g-muted); stroke-width: 1.2; stroke-linecap: round; }
+.eco-gflag__cloth { fill: var(--g-accent); transform-box: view-box; transform-origin: 4.6px 5px;
+  animation: eco-gflag-unfurl 380ms ease-out 360ms both, eco-gflag-wave 1.1s ease-in-out 740ms 3; }
+@keyframes eco-gflag-plant { from { transform: translateY(-6px) scaleY(.4); opacity: 0; } to { transform: none; opacity: 1; } }
+@keyframes eco-gflag-unfurl { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes eco-gflag-wave { 0%, 100% { transform: skewY(0) scaleX(1); } 50% { transform: skewY(-7deg) scaleX(.9); } }
+@media (prefers-reduced-motion: reduce) { .eco-gflag__pole, .eco-gflag__cloth { animation: none; } }
+.eco-gdesc.is-loading { color: var(--g-muted); display: flex; align-items: center; gap: 7px; }
+/* Radar de "Explorando…": el haz gira y el punto se enciende cuando el haz pasa por encima. */
+.eco-gradar { width: 15px; height: 15px; flex: none; overflow: visible; }
+.eco-gradar__ring { fill: none; stroke: color-mix(in srgb, var(--g-accent) 45%, transparent); stroke-width: 1; }
+.eco-gradar__sweep { transform-box: view-box; transform-origin: 8px 8px; animation: eco-gradar-spin 1.8s linear infinite; }
+.eco-gradar__sweep path { fill: color-mix(in srgb, var(--g-accent) 30%, transparent); }
+.eco-gradar__sweep line { stroke: var(--g-accent); stroke-width: 1.2; stroke-linecap: round; }
+.eco-gradar__blip { fill: var(--g-accent); opacity: 0; animation: eco-gradar-blip 1.8s ease-out infinite; animation-delay: .2s; }
+@keyframes eco-gradar-spin { to { transform: rotate(360deg); } }
+@keyframes eco-gradar-blip { 0%, 4% { opacity: 1; } 60%, 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .eco-gradar__sweep, .eco-gradar__blip { animation: none; } .eco-gradar__blip { opacity: 1; } }

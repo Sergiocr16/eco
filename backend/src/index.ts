@@ -20,7 +20,7 @@ import {
 import { logEvent, queryEvents, AUDIT_EVENT_TYPES, type AuditEventType } from './audit-log.js';
 import {
   attachPtyServer, killBubblePty, killBubbleTerminal, getBubblePtyBuffer, injectPromptToBubble, runningPtyBubbleIds,
-  busyPtyBubbleIds, listPtySessions, getPtySession, getPtyTail, sendKeysToPty, waitForPtyIdle, ptyIdForAgent, setWantedClaudeTheme, type AgentCli,
+  busyPtyBubbleIds, listPtySessions, getPtySession, getPtyTail, sendKeysToPty, waitForPtyIdle, ptyIdForAgent, type AgentCli,
 } from './pty-server.js';
 import { getClaudeTranscriptState, readConversation } from './claude-transcript.js';
 import { ptyTailToText } from './strip-ansi.js';
@@ -69,6 +69,7 @@ import { randomBytes } from 'node:crypto';
 import { listTree } from './fs-tree.js';
 import { searchInWorkspace } from './fs-search.js';
 import { summarizeBubble } from './notes-summary.js';
+import { cachedDescription, describeBubble } from './bubble-describe.js';
 import * as backupMod from './backup.js';
 import * as mcpConfig from './mcp-config.js';
 import * as workspaceConfig from './workspace-config.js';
@@ -660,7 +661,6 @@ app.post('/config/claude-theme', requireAdmin, (req: Request, res: Response) => 
   if (!parsed.success) return errResponse(res, 400, 'http.invalid_body', 'Cuerpo inválido');
   try {
     const next = applyClaudeTheme(parsed.data.theme, parsed.data.fallback);
-    setWantedClaudeTheme(next.id);
     res.json(next);
   } catch (e) {
     console.error('[claude-theme] write failed', e);
@@ -2566,6 +2566,28 @@ app.post('/bubble/diff', async (req: Request, res: Response) => {
 // Conversación de la bubble desde el transcript de Claude Code. Funciona con
 // el agente offline (el archivo sigue ahí); para Codex o sin transcript cae a
 // la cola del terminal.
+// Descripción corta de la bubble para la tarjeta del grafo. `cached=1` devuelve solo lo guardado
+// (sin lanzar `claude -p`), para pintar al instante; sin él, genera si hace falta.
+app.get('/bubble/describe', async (req: Request, res: Response) => {
+  const bubble = resolveOwnedBubble(req, res, req.query.bubbleId);
+  if (!bubble) return;
+  const lang = req.query.lang === 'en' ? 'en' : 'es';
+  if (req.query.cached === '1') {
+    const hit = cachedDescription(bubble.id, lang);
+    return res.json({ ok: true, text: hit?.text ?? null, at: hit?.at ?? null, cached: true });
+  }
+  const agentPty = listPtySessions(bubble.id).find((t) => t.ptyId === ptyIdForAgent('claude')) ?? null;
+  const cwd = agentPty?.cwd ?? getWorktree(bubble.id) ?? bubble.workspace;
+  if (!cwd) return errResponse(res, 409, 'describe.no_context', 'Todavía no hay conversación para describir');
+  try {
+    const r = await describeBubble({ bubbleId: bubble.id, title: bubble.title, cwd, lang, notBefore: agentPty?.startedAt });
+    if (!r.ok) return errResponse(res, r.code === 'describe.no_context' ? 409 : 502, r.code, r.message);
+    res.json({ ok: true, text: r.text, at: r.at, cached: r.cached });
+  } catch (e) {
+    return fromException(res, e, 'describe.failed', 'No se pudo generar la descripción');
+  }
+});
+
 app.get('/bubble/transcript', (req: Request, res: Response) => {
   const bubble = resolveOwnedBubble(req, res, req.query.bubbleId);
   if (!bubble) return;
