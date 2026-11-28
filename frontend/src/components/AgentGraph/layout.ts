@@ -59,6 +59,8 @@ export type LayoutInput = {
   spreadNodes: number; spreadWs: number;
   wsOffsets: Record<string, Offset>;
   agentOffsets: Record<string, Offset>;
+  /** Todos los agentes de un proyecto a la misma distancia (un solo anillo), en vez de escalonados. */
+  singleLevel?: boolean;
   flagsOf: (b: Bubble) => AgentFlags;
 };
 
@@ -192,29 +194,56 @@ const RING_ARC_DEG = 320;
 const CATEGORY_GAP = 0.7;
 const categoryOf = (b: Bubble) => categoryRank(b.categoryIds);
 
-/** `breaks[j]`: el agente `j` abre una categoría nueva respecto del anterior. */
-function ringSlots(breaks: boolean[], centerDeg: number, spread: number): Array<{ deg: number; r: number }> {
+/** Lugares que entran en el anillo de radio `r` respetando la separación mínima. */
+const ringCap = (r: number, spacing: number) => Math.max(1, Math.floor(((RING_ARC_DEG * Math.PI) / 180 * r) / spacing));
+
+/** Grados que quedan libres entre el tramo de una categoría y el de la siguiente. */
+const SECTOR_GAP_DEG = 9;
+
+// Escalonado: cada categoría ocupa su propio tramo angular (proporcional a cuántos agentes
+// tiene) y dentro de ese tramo sus agentes se reparten en los anillos, más en los de afuera
+// porque ahí entran más. Así las categorías se leen como gajos, no mezcladas entre anillos.
+function sectorSlots(counts: number[], centerDeg: number, spread: number): Array<{ deg: number; r: number }> {
+  const m = counts.reduce((a, b) => a + b, 0);
+  const usable = RING_ARC_DEG - SECTOR_GAP_DEG * (counts.length - 1);
+  const caps: number[] = [];
+  for (let sum = 0; sum * (usable / RING_ARC_DEG) < m;) {
+    const cap = ringCap(RING_R0 + caps.length * RING_GAP, RING_SPACING);
+    caps.push(cap);
+    sum += cap;
+  }
+  const capSum = caps.reduce((a, b) => a + b, 0);
   const slots: Array<{ deg: number; r: number }> = [];
-  const arc = (RING_ARC_DEG * Math.PI) / 180;
-  const m = breaks.length;
-  for (let ring = 0, at = 0; at < m; ring++) {
-    const r = RING_R0 + ring * RING_GAP;
-    const cap = Math.max(1, Math.floor((arc * r) / RING_SPACING));
-    // Lugares de este anillo: los huecos entre categorías también ocupan sitio.
-    const pos: number[] = [];
-    let units = 0;
-    while (at + pos.length < m) {
-      const gap = pos.length > 0 && breaks[at + pos.length] ? CATEGORY_GAP : 0;
-      if (pos.length > 0 && units + gap + 1 > cap) break;
-      pos.push(units + gap + 0.5);
-      units += gap + 1;
-    }
-    // Anillos completos alternos corridos medio paso: nadie queda justo detrás del de adentro.
-    const shift = pos.length === cap && ring % 2 === 1 ? 0.5 : 0;
-    for (const q of pos) slots.push({ deg: centerDeg - RING_ARC_DEG / 2 + ((q + shift) / units) * RING_ARC_DEG, r: r * spread });
-    at += pos.length;
+  let from = centerDeg - RING_ARC_DEG / 2;
+  for (const n of counts) {
+    const width = (usable * n) / m;
+    // Reparto del tramo entre anillos: parte entera y el resto a los de mayor fracción.
+    const quota = caps.map((c) => (n * c) / capSum);
+    const take = quota.map(Math.floor);
+    const rest = quota.map((q, r) => ({ r, f: q - Math.floor(q) })).sort((a, b) => b.f - a.f || a.r - b.r);
+    for (let left = n - take.reduce((a, b) => a + b, 0), k = 0; left > 0; left--, k++) take[rest[k % rest.length]!.r]!++;
+    take.forEach((k, ring) => {
+      for (let i = 0; i < k; i++) {
+        slots.push({ deg: from + ((i + 0.5) / k) * width, r: (RING_R0 + ring * RING_GAP) * spread });
+      }
+    });
+    from += width + SECTOR_GAP_DEG;
   }
   return slots;
+}
+
+/** Separación entre vecinos cuando todos van en un solo anillo. */
+const LEVEL_SPACING = 150;
+
+// Un solo nivel: todos a la misma distancia, en orden de categoría, con un hueco entre categorías.
+// `breaks[j]`: el agente `j` abre una categoría nueva respecto del anterior.
+function levelSlots(breaks: boolean[], centerDeg: number, spread: number): Array<{ deg: number; r: number }> {
+  let units = 0;
+  const pos = breaks.map((br, j) => { units += j === 0 ? 0.5 : 1 + (br ? CATEGORY_GAP : 0); return units; });
+  units += 0.5;
+  const arc = (RING_ARC_DEG * Math.PI) / 180;
+  const r = Math.max(RING_R0, (units * LEVEL_SPACING) / arc) * spread;
+  return pos.map((q) => ({ deg: centerDeg - RING_ARC_DEG / 2 + (q / units) * RING_ARC_DEG, r }));
 }
 
 function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): AgentNode[] {
@@ -222,7 +251,11 @@ function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): Agent
     const m = p.items.length;
     // Los agentes ya vienen ordenados por categoría: el hueco separa un grupo del siguiente.
     const breaks = p.items.map((b, j) => j > 0 && categoryOf(b) !== categoryOf(p.items[j - 1]!));
-    const slots = m > FAN_MAX ? ringSlots(breaks, p.angleDeg, input.spreadNodes) : null;
+    const counts: number[] = [];
+    breaks.forEach((br, j) => { if (j === 0 || br) counts.push(1); else counts[counts.length - 1]!++; });
+    const slots = m <= FAN_MAX ? null
+      : input.singleLevel ? levelSlots(breaks, p.angleDeg, input.spreadNodes)
+      : sectorSlots(counts, p.angleDeg, input.spreadNodes);
     const baseR = Math.max(86, 58 + m * 17) * LAYOUT_K;
     let units = 0;
     const fanPos = breaks.map((br, j) => { units += j === 0 ? 0 : 1 + (br ? CATEGORY_GAP : 0); return units; });
@@ -230,7 +263,8 @@ function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): Agent
     return p.items.map((b, j) => {
       const slot = slots?.[j];
       const deg = slot ? slot.deg : m === 1 ? p.angleDeg : p.angleDeg - arcSpan / 2 + (fanPos[j]! / units) * arcSpan;
-      const r = slot ? slot.r : (baseR + (j % 2) * 28 * LAYOUT_K) * input.spreadNodes;
+      const stagger = input.singleLevel ? 0 : (j % 2) * 28 * LAYOUT_K;
+      const r = slot ? slot.r : (baseR + stagger) * input.spreadNodes;
       // Los anillos no se aplastan: con muchos agentes el achatado los encimaba.
       const squash = slot ? 1 : TILT;
       const ph = (deg * Math.PI) / 180;

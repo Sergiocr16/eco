@@ -162,6 +162,7 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
     bubbles, groupMode, ownerNames, noFolderLabel: tr('dash.no_folder'), W, H,
     spreadNodes: prefs.spreadNodes, spreadWs: prefs.spreadWs,
     wsOffsets: prefs.wsOffsets, agentOffsets: prefs.agentOffsets, flagsOf,
+    singleLevel: prefs.singleLevel,
   });
   const cx = W / 2, cy = H / 2;
 
@@ -668,6 +669,13 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
         spreadNodes={prefs.spreadNodes} spreadWs={prefs.spreadWs} viewScale={prefs.viewScale}
         setSpreadNodes={prefs.setSpreadNodes} setSpreadWs={prefs.setSpreadWs} setViewScale={prefs.setViewScale}
         onToggleFull={() => prefs.setIsFull((v) => !v)}
+        singleLevel={prefs.singleLevel}
+        onSetSingleLevel={(v) => {
+          // Cambiar la distribución la aplica limpia: sin las posiciones movidas a mano.
+          prefs.setSingleLevel(v);
+          prefs.setAgentOffsets(() => ({}));
+          prefs.persistOffsets(prefs.wsOffsets, {});
+        }}
         viewToggle={reduced ? null : (
           <GraphViewToggle tr={tr}
             is3d={focus ? prefs.project3d : globe && canGlobe}

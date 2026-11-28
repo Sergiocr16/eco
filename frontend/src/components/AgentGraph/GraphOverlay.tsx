@@ -294,9 +294,27 @@ export type ControlsProps = {
   setSpreadWs: (f: (v: number) => number) => void;
   setViewScale: (f: (v: number) => number) => void;
   onToggleFull: () => void;
+  singleLevel: boolean;
+  onSetSingleLevel: (v: boolean) => void;
   /** Botón del modo exploración. */
   viewToggle?: JSX.Element | null;
 };
+
+/** Cómo se reparten los agentes alrededor de su proyecto: escalonados en anillos o todos en uno. */
+function LevelToggle({ c }: { c: ControlsProps }) {
+  const label = c.tr(c.singleLevel ? 'graph.level.single' : 'graph.level.staggered');
+  return (
+    <button type="button" className="eco-gbtn" aria-pressed={c.singleLevel} title={c.tr('graph.level.title')}
+      onClick={() => c.onSetSingleLevel(!c.singleLevel)} style={{ gap: 6 }}>
+      <GraphIcon size={14}>
+        {c.singleLevel
+          ? <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="1.6"/></>
+          : <><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></>}
+      </GraphIcon>
+      {label}
+    </button>
+  );
+}
 
 export function GraphControls(c: ControlsProps) {
   if (c.phone) return <PhoneControls c={c}/>;
@@ -319,11 +337,12 @@ export function GraphControls(c: ControlsProps) {
           onLess={() => c.setSpreadWs((z) => z - 0.2)} onReset={() => c.setSpreadWs(() => 1)}
           onMore={() => c.setSpreadWs((z) => z + 0.2)}/>
       )}
+      {c.hierarchical && <LevelToggle c={c}/>}
       {c.viewToggle}
       <Pill less={c.tr('graph.zoom_out')} more={c.tr('graph.zoom_in')} title={c.tr('graph.view_zoom')} value={c.viewScale}
         icon={<><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></>}
-        onLess={() => c.setViewScale((z) => z - 0.2)} onReset={() => c.setViewScale(() => 1)}
-        onMore={() => c.setViewScale((z) => z + 0.2)}/>
+        onLess={() => c.setViewScale((z) => z / 1.2)} onReset={() => c.setViewScale(() => 1)}
+        onMore={() => c.setViewScale((z) => z * 1.2)}/>
       <button type="button" className="eco-gbtn" onClick={c.onToggleFull}
         aria-label={c.tr(c.full ? 'graph.exit_fullscreen' : 'graph.fullscreen')}
         title={c.tr(c.full ? 'graph.exit_fullscreen' : 'graph.fullscreen')}
@@ -376,12 +395,18 @@ function PhoneControls({ c }: { c: ControlsProps }) {
                 onMore={() => c.setSpreadWs((z) => z + 0.2)}/>
             </div>
           )}
+          {c.hierarchical && (
+            <div className="eco-gphonemenu__row">
+              <span className="eco-gphonemenu__label">{c.tr('graph.level.title')}</span>
+              <LevelToggle c={c}/>
+            </div>
+          )}
           <div className="eco-gphonemenu__row">
             <span className="eco-gphonemenu__label">{c.tr('graph.view_zoom')}</span>
             <Pill less={c.tr('graph.zoom_out')} more={c.tr('graph.zoom_in')} title={c.tr('graph.view_zoom')} value={c.viewScale}
               icon={<><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></>}
-              onLess={() => c.setViewScale((z) => z - 0.2)} onReset={() => c.setViewScale(() => 1)}
-              onMore={() => c.setViewScale((z) => z + 0.2)}/>
+              onLess={() => c.setViewScale((z) => z / 1.2)} onReset={() => c.setViewScale(() => 1)}
+              onMore={() => c.setViewScale((z) => z * 1.2)}/>
           </div>
           <button type="button" className="eco-gbtn" onClick={() => { setOpen(false); c.onToggleFull(); }}
             style={{ justifyContent: 'center' }}>
