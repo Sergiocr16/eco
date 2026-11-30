@@ -14,6 +14,7 @@ import {
   IconPause, IconPlay, IconResume, IconMore, IconFolder, IconTerminal, IconCheck, IconAgent,
   IconZap, IconCpu, IconTrash, IconX,
   IconGlobe, IconLayers, IconShield, IconGithub, IconCommand, IconSearch, IconLayoutGrid, IconKanban, IconNetwork, IconChevU, IconChevD, type IconProps,
+  IconGroup,
 } from '@/design/icons';
 import type { Bubble } from '@/lib/types';
 import { stateColor, type AgentState } from '@/design/tokens';
@@ -23,7 +24,9 @@ import { on as ecoOn } from '@/lib/eco-bus';
 import { useBubbleActive, useActiveBubbleIds } from '@/hooks/useBubbleActive';
 import { useBubbleBusy, useBusyBubbleIds } from '@/hooks/usePtyBusyNotifier';
 import { useCategories } from '@/hooks/useCategories';
-import { groupByWorkspace, NO_WORKSPACE, useAgentOrder, useGroupOrder } from '@/hooks/useAgentGroups';
+import { getBubbleGroupById, groupOps, sortByGroup, useBubbleGroups, type BubbleGroup } from '@/hooks/useBubbleGroups';
+import { GroupChip, GroupMenuSection, GroupOptionsMenu } from '@/components/GroupUi';
+import { groupByWorkspace, NO_WORKSPACE, useAgentOrder, useGroupOrder, type Subgroup } from '@/hooks/useAgentGroups';
 import { useDashboardFocus } from '@/hooks/useDashboardFocus';
 import { getWorkspaceConfig } from '@/lib/workspace-config';
 import { useBubbleHasFilesMap, useBubbleChangeCountMap } from '@/hooks/useGitChanges';
@@ -722,6 +725,8 @@ function AgentBubble({
                 onClose={() => setMenuOpen(false)}
                 onRename={startRename}
                 onRemove={(e) => { e.stopPropagation(); onRemove(); setMenuOpen(false); }}
+                bubbleId={bubble.id}
+                groupId={bubble.groupId}
                 currentCategoryIds={bubble.categoryIds}
                 // Toggle de categoría deja el menú abierto (multi-selección);
                 // "Sin categoría" (undefined) limpia todo y cierra.
@@ -1411,8 +1416,10 @@ function WorkspaceChip({
 }
 
 function BubbleMenu({
-  anchorRef, onClose, onRename, onRemove, currentCategoryIds, onToggleCategory,
+  anchorRef, onClose, onRename, onRemove, currentCategoryIds, onToggleCategory, bubbleId, groupId,
 }: {
+  bubbleId: string;
+  groupId?: string;
   anchorRef: React.RefObject<HTMLDivElement | null>;
   onClose: () => void;
   onRename: (e: React.MouseEvent) => void;
@@ -1487,6 +1494,8 @@ function BubbleMenu({
           <div style={{ height: 1, background: t.glassBorder, margin: '4px 6px' }}/>
         </>
       )}
+      <GroupMenuSection groupId={groupId} onSelect={(id) => groupOps().assign(bubbleId, id)}/>
+      <div style={{ height: 1, background: t.glassBorder, margin: '4px 6px' }}/>
       <button type="button" onClick={onRemove} style={{ ...menuItemStyle(t), color: t.err }}>
         <IconTrash size={12}/> {tr('menu.close_bubble')}
       </button>
@@ -1533,6 +1542,9 @@ function GridView({
   const [agentOrder] = useAgentOrder();
   const [groupOrder, saveGroupOrder] = useGroupOrder();
   const isPhone = useIsPhone();
+  // groupByWorkspace lee los grupos del store: suscribirse re-renderiza al cambiar.
+  useBubbleGroups();
+  const [groupMenu, setGroupMenu] = useState<{ group: BubbleGroup; anchor: HTMLElement } | null>(null);
 
   // Modo admin "todos": una sección por dueño. Modo normal: por proyecto, en el mismo orden
   // que el menú lateral (proyectos en el orden elegido, agentes por categoría y recientes arriba).
@@ -1543,6 +1555,8 @@ function GridView({
         path: g.key,
         // En el teléfono, dentro de cada proyecto, arriba queda el último que abriste.
         items: isPhone ? lastOpenedFirst(g.agents) : g.agents,
+        subgroups: g.subgroups,
+        loose: isPhone ? lastOpenedFirst(g.loose) : g.loose,
       }))
     : (() => {
     const map = new Map<string, Bubble[]>();
@@ -1561,9 +1575,11 @@ function GridView({
         : (key === '__none__' ? tr('dash.no_folder') : (key.split('/').filter(Boolean).pop() || key)),
       path: groupByOwner ? '' : (key === '__none__' ? '' : key),
       items,
+      subgroups: [] as Subgroup[],
+      loose: items,
     }));
   })();
-  const grouped = groupByOwner || groups.length > 1;
+  const grouped = groupByOwner || groups.length > 1 || groups.some((g) => g.subgroups.length > 0);
   const movable = groupByOwner ? [] : groups.map((g) => g.key).filter((k) => k !== '__none__');
   // Sube o baja un proyecto: fija el orden visible completo y permuta (igual que el menú).
   const moveGroup = (key: string, dir: -1 | 1) => {
@@ -1644,7 +1660,7 @@ function GridView({
           <div style={{
             display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 10,
           }}>
-            <IconLayers size={13} strokeWidth={2} style={{ flex: 'none' }}/>
+            <IconLayers size={13} strokeWidth={2} style={{ flex: 'none', alignSelf: 'center' }}/>
             <span style={{
               fontFamily: t.fontSans, fontSize: 13, fontWeight: 500, color: t.text0, whiteSpace: 'nowrap',
             }}>{g.label}</span>
@@ -1671,14 +1687,45 @@ function GridView({
               </span>
             )}
           </div>
-          <div style={gridStyle}>
-            <AnimatePresence initial={false} mode="popLayout">
-              {g.items.map(renderCard)}
-            </AnimatePresence>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+            {g.subgroups.map((sg) => (
+              <div key={sg.group.id} className="eco-groupsec eco-groupsec--grid">
+                <div className="eco-hstack" style={{ gap: 7, paddingLeft: 4 }}>
+                  <IconGroup size={14} strokeWidth={2.2} style={{ flex: 'none' }}/>
+                  <span className="eco-truncate" style={{ fontSize: 13, fontWeight: 500 }}>{sg.group.name}</span>
+                  <span className="eco-mono eco-muted" style={{ fontSize: 11 }}>{sg.agents.length}</span>
+                  <button type="button" className="eco-iconbtn eco-iconbtn--xs" style={{ marginLeft: 'auto' }}
+                    title={tr('group.options')} aria-label={tr('group.options')} aria-haspopup="menu"
+                    onClick={(e) => setGroupMenu({ group: sg.group, anchor: e.currentTarget })}>
+                    <IconMore size={14}/>
+                  </button>
+                </div>
+                <div style={gridStyle}>
+                  <AnimatePresence initial={false} mode="popLayout">
+                    {sg.agents.map(renderCard)}
+                  </AnimatePresence>
+                </div>
+              </div>
+            ))}
+            {g.loose.length > 0 && (
+              <div style={gridStyle}>
+                <AnimatePresence initial={false} mode="popLayout">
+                  {g.loose.map(renderCard)}
+                </AnimatePresence>
+              </div>
+            )}
           </div>
         </div>
       ))}
       <div style={gridStyle}>{newCard}</div>
+      {groupMenu && getBubbleGroupById(groupMenu.group.id) && (
+        <GroupOptionsMenu
+          anchor={groupMenu.anchor}
+          group={getBubbleGroupById(groupMenu.group.id)!}
+          count={bubbles.filter((b) => b.groupId === groupMenu.group.id).length}
+          onClose={() => setGroupMenu(null)}
+        />
+      )}
     </div>
   );
 }
@@ -1746,13 +1793,14 @@ function KanbanView({
     id: c.id,
     label: c.name,
     color: c.color,
-    items: lastOpenedFirst(bubbles.filter((b) => (b.categoryIds ?? []).includes(c.id))),
+    // Dentro del tablero, los agentes de un mismo grupo quedan juntos.
+    items: sortByGroup(lastOpenedFirst(bubbles.filter((b) => (b.categoryIds ?? []).includes(c.id)))),
   }));
   // Sin categoría conocida (incluye categorías de otros usuarios en la vista
   // admin "todos", cuyos ids no resuelven acá).
   const loose = bubbles.filter((b) => !(b.categoryIds ?? []).some((id) => known.has(id)));
   const uncategorized: ColumnDef = {
-    id: NONE_COL, label: tr('dash.col.uncategorized'), color: t.text2, items: lastOpenedFirst(loose),
+    id: NONE_COL, label: tr('dash.col.uncategorized'), color: t.text2, items: sortByGroup(lastOpenedFirst(loose)),
   };
   columns.push(uncategorized);
   // Solo tableros con agentes; sin ninguno, queda el de "Sin categoría" vacío.
@@ -1904,6 +1952,8 @@ function KanbanCard({ bubble, onOpen, ownerLabel }: { bubble: Bubble; onOpen: ()
   // "Activo" = Claude procesando, dev server arriba, o página web abierta.
   // Un PTY abierto solo no cuenta (shell idle no es trabajo).
   const isActive = useBubbleActive(bubble) || busy;
+  const { byId: groupById } = useBubbleGroups();
+  const group = groupById(bubble.groupId);
   // Para bubbles ajenas (sin messages) caemos al preview sintetizado.
   return (
     <button
@@ -1939,6 +1989,7 @@ function KanbanCard({ bubble, onOpen, ownerLabel }: { bubble: Bubble; onOpen: ()
           }}/>
         )}
       </div>
+      {group && <div style={{ display: 'flex', minWidth: 0 }}><GroupChip group={group}/></div>}
       {ownerLabel && (
         <div style={{
           fontFamily: t.fontSans, fontSize: 11, color: t.accent, fontWeight: 500,

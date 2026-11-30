@@ -1,13 +1,13 @@
 import { useId, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
 import {
-  AGENT_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_R, OWNER_R, PROJECT_R, satelliteAngles,
+  AGENT_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_R, OWNER_R, PROJECT_R, projectR, satelliteAngles,
   type AgentNode, type GraphLayout, type OwnerNode, type ProjectNode,
 } from './layout';
 import { agentBend, edgeEnds, hubCurve } from './geom';
-import { IconRocket } from '@/design/icons';
+import { GROUP_ICON_PATHS, IconRocket } from '@/design/icons';
 import { ICON_LAYERS, GraphIcon, SAT_ICON } from './icons';
 import type { GraphPalette, SatKind } from './palette';
-import { projectColor } from './palette';
+import { projectNodeColor } from './palette';
 import { SEL_HUB, selAgent, selProject, type AgentLook, type Selection } from './model';
 
 type Tr = (key: string, vars?: Record<string, string | number>) => string;
@@ -62,7 +62,7 @@ export function GraphEdges({ layout, cx, cy, ctx }: { layout: GraphLayout; cx: n
   }]));
   const projectPath = new Map(layout.projects.map((pr) => {
     const own = pr.ownerId !== undefined ? ownerPath.get('owner:' + pr.ownerId) : undefined;
-    const d = hubCurve(pr.parentX, pr.parentY, pr.parentR, pr.x, pr.y, PROJECT_R);
+    const d = hubCurve(pr.parentX, pr.parentY, pr.parentR, pr.x, pr.y, projectR(pr));
     const len = Math.hypot(pr.x - pr.parentX, pr.y - pr.parentY);
     return [pr.key, own ? { d: joinPaths([own.d, d]), len: own.len + len } : { d, len }];
   }));
@@ -72,9 +72,11 @@ export function GraphEdges({ layout, cx, cy, ctx }: { layout: GraphLayout; cx: n
         <path key={'eo-' + o.key} data-g={HUB_GROUP} d={ownerPath.get(o.key)!.d} fill="none" stroke={p.edgeHub} strokeWidth={1.5}/>
       ))}
       {layout.projects.map((pr, i) => {
-        const fromOwner = pr.ownerId !== undefined && owners.has('owner:' + pr.ownerId);
-        const d = hubCurve(pr.parentX, pr.parentY, pr.parentR, pr.x, pr.y, PROJECT_R);
-        const color = fromOwner ? p.edgeProject : p.edgeHub;
+        // De un usuario o, si es un grupo, de su proyecto: no gira con el núcleo.
+        const fromOwner = pr.isGroup || (pr.ownerId !== undefined && owners.has('owner:' + pr.ownerId));
+        const R = projectR(pr);
+        const d = hubCurve(pr.parentX, pr.parentY, pr.parentR, pr.x, pr.y, R);
+        const color = pr.isGroup ? p.edgeGroup : fromOwner ? p.edgeProject : p.edgeHub;
         // Dentro del proyecto la línea a eco se apaga y queda solo un tramo corto, del mismo color, que sale del
         // proyecto y se difumina: indica que está conectado a eco sin cruzar la pantalla.
         const gid = `${uid}-ep-${i}`;
@@ -82,7 +84,7 @@ export function GraphEdges({ layout, cx, cy, ctx }: { layout: GraphLayout; cx: n
         const faded = ctx.focus === pr.key;
         const dx = pr.parentX - pr.x, dy = pr.parentY - pr.y;
         const len = Math.hypot(dx, dy) || 1;
-        const reach = Math.min(len, PROJECT_R + STUB_LEN);
+        const reach = Math.min(len, R + STUB_LEN);
         return (
           <g key={'ep-' + pr.key} data-g={pr.key}>
             <defs>
@@ -92,12 +94,13 @@ export function GraphEdges({ layout, cx, cy, ctx }: { layout: GraphLayout; cx: n
               </linearGradient>
               <linearGradient id={sid} gradientUnits="userSpaceOnUse" x1={pr.x} y1={pr.y}
                 x2={pr.x + (dx / len) * reach} y2={pr.y + (dy / len) * reach}>
-                <stop offset={PROJECT_R / reach} stopColor={color} className="eco-gfade-stop" style={{ stopOpacity: faded ? 1 : 0 }}/>
+                <stop offset={R / reach} stopColor={color} className="eco-gfade-stop" style={{ stopOpacity: faded ? 1 : 0 }}/>
                 <stop offset="1" stopColor={color} stopOpacity={0}/>
               </linearGradient>
             </defs>
             <path d={d} fill="none" stroke={`url(#${gid})`} strokeWidth={1.5}
-              {...(fromOwner ? {} : { 'data-orbit-pedge': pr.key, 'data-x': pr.x, 'data-y': pr.y })}/>
+              {...(pr.isGroup ? { 'data-orbit-gedge': pr.key, 'data-parent': pr.parentKey, 'data-x': pr.x, 'data-y': pr.y, 'data-px': pr.parentX, 'data-py': pr.parentY }
+                : fromOwner ? {} : { 'data-orbit-pedge': pr.key, 'data-x': pr.x, 'data-y': pr.y })}/>
             <path d={d} fill="none" stroke={`url(#${sid})`} strokeWidth={1.5}/>
           </g>
         );
@@ -206,11 +209,12 @@ export function OwnerNodeView({ o, ctx }: { o: OwnerNode; ctx: NodeCtx }) {
 }
 
 export function ProjectNodeView({ pr, idx, ctx }: { pr: ProjectNode; idx: number; ctx: NodeCtx }) {
-  const color = projectColor(ctx.p, pr.key);
+  const color = projectNodeColor(ctx.p, pr);
   const sel = ctx.selected === selProject(pr.key);
   const inside = ctx.focus === pr.key;
   const n = pr.items.length;
   const exitLabel = ctx.tr('graph.project.exit');
+  const R = projectR(pr);
   return (
     <div className="eco-gorbit-p" data-key={pr.key} data-x={pr.x} data-y={pr.y} style={{ transformOrigin: `${pr.x}px ${pr.y}px` }}>
       <button type="button" data-g={pr.key} data-breath="proj" data-key={pr.key} data-active={pr.active ? '1' : '0'}
@@ -220,24 +224,28 @@ export function ProjectNodeView({ pr, idx, ctx }: { pr: ProjectNode; idx: number
         onPointerDown={(e) => ctx.startDrag('ws', pr.key, e)}
         onClick={() => { if (!ctx.swallowClick()) ctx.select(selProject(pr.key)); }}
         onDoubleClick={() => ctx.toggleProject(pr.key)}
-        style={{ ...box(pr.x, pr.y, PROJECT_R), ['--c' as string]: color, color }}>
+        style={{ ...box(pr.x, pr.y, R), ['--c' as string]: color, color }}>
         {/* Siempre montado: la respiración lo enciende y apaga gradualmente al entrar o salir. */}
         <span className="eco-ghub-glow" aria-hidden="true" style={{ opacity: 0 }}/>
-        <GraphIcon size={30} stroke={1.6}>{ICON_LAYERS}</GraphIcon>
+        {pr.isGroup
+          ? <span style={{ display: 'flex', color: ctx.p.group }}><GraphIcon size={26} stroke={1.6}>{GROUP_ICON_PATHS}</GraphIcon></span>
+          : <GraphIcon size={30} stroke={1.6}>{ICON_LAYERS}</GraphIcon>}
       </button>
       {inside && (
         <button type="button" data-g={pr.key} className="eco-gexit"
           aria-label={exitLabel} title={exitLabel}
           onClick={() => ctx.toggleProject(pr.key)}
-          style={{ left: pr.x + PROJECT_R * SIN45 - 16, top: pr.y - PROJECT_R * SIN45 - 16, ['--c' as string]: color }}>
+          style={{ left: pr.x + R * SIN45 - 16, top: pr.y - R * SIN45 - 16, ['--c' as string]: color }}>
           <IconRocket size={15}/>
         </button>
       )}
-      <div data-g={pr.key} className="eco-glabel eco-glabel--strong" style={{ left: pr.x - 110, top: pr.y + PROJECT_R + 10 }}>
+      <div data-g={pr.key} className="eco-glabel eco-glabel--strong" style={{ left: pr.x - 110, top: pr.y + R + 10 }}>
         {pr.label}
       </div>
-      <div data-g={pr.key} className="eco-glabel eco-glabel--sub" style={{ left: pr.x - 110, top: pr.y + PROJECT_R + 32 }}>
-        {ctx.tr(n === 1 ? 'graph.ws.agents_one' : 'graph.ws.agents_many', { n })}
+      <div data-g={pr.key} className="eco-glabel eco-glabel--sub" style={{ left: pr.x - 110, top: pr.y + R + 32 }}>
+        {pr.isGroup
+          ? ctx.tr(n === 1 ? 'graph.group.agents_one' : 'graph.group.agents_many', { n })
+          : ctx.tr(n === 1 ? 'graph.ws.agents_one' : 'graph.ws.agents_many', { n })}
       </div>
     </div>
   );

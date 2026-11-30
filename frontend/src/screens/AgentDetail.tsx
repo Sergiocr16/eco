@@ -13,6 +13,8 @@ import { useCliAuth } from '@/hooks/useCliAuth';
 import { writeToBubblePty } from '@/lib/pty-bridge';
 import { useGitChanges } from '@/hooks/useGitChanges';
 import { useCategories } from '@/hooks/useCategories';
+import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
+import { GroupChip, GroupMenuSection } from '@/components/GroupUi';
 import { GitPanel } from '@/components/GitPanel/GitPanel';
 import { GitMiniDock } from '@/components/GitMiniDock';
 import { AgentStateCard, useAgentStatus, CONTEXT_STANDARD, CONTEXT_LARGE } from '@/components/AgentSidebarCards';
@@ -50,8 +52,10 @@ import type { JSX } from 'react';
 
 function HeaderMenu({
   onClose, onRename,
-  onCloseBubble, onOpenInNewWindow, currentCategoryIds, onToggleCategory,
+  onCloseBubble, onOpenInNewWindow, currentCategoryIds, onToggleCategory, bubbleId, groupId,
 }: {
+  bubbleId: string;
+  groupId?: string;
   workspaces: string[];
   currentWorkspace: string;
   onClose: () => void;
@@ -119,6 +123,8 @@ function HeaderMenu({
           </div>
         </>
       )}
+      <div className="eco-menu__sep"/>
+      <GroupMenuSection groupId={groupId} onSelect={(id) => groupOps().assign(bubbleId, id)}/>
       <div className="eco-menu__sep"/>
       <button type="button" onClick={onCloseBubble} className="eco-menu__item eco-menu__item--danger">
         <IconArchive size={15}/> {tr('detail.menu.archive')}
@@ -188,6 +194,8 @@ export function AgentDetail({
   const bubbleCategories = (bubble.categoryIds ?? [])
     .map(categoryById)
     .filter((c): c is NonNullable<ReturnType<typeof categoryById>> => c !== null);
+  const { byId: groupById } = useBubbleGroups();
+  const bubbleGroup = groupById(bubble.groupId);
   const STATE_LABELS_I18N: Record<AgentState, string> = {
     idle: tr('state.idle'),
     pending: tr('state.pending'),
@@ -447,6 +455,10 @@ export function AgentDetail({
                 <span className="eco-dot" style={{ background: sColor }}/>
                 {STATE_LABELS_I18N[state] || tr('state.idle')}
               </span>
+              {bubbleGroup && (
+                <GroupChip group={bubbleGroup} title={tr('group.change_tooltip')}
+                  onClick={() => setMenuOpen((o) => !o)}/>
+              )}
               {bubbleCategories.map((category) => (
                 <button
                   key={category.id}
@@ -477,6 +489,8 @@ export function AgentDetail({
                 onChangeWorkspace={(ws) => { setMenuOpen(false); onChangeWorkspace(ws); }}
                 onCloseBubble={() => { setMenuOpen(false); onClose(); }}
                 onOpenInNewWindow={onOpenInNewWindow ? () => { setMenuOpen(false); onOpenInNewWindow(); } : undefined}
+                bubbleId={bubble.id}
+                groupId={bubble.groupId}
                 currentCategoryIds={bubble.categoryIds}
                 onToggleCategory={onToggleCategory}
               />
@@ -586,6 +600,10 @@ export function AgentDetail({
             {!isPhone && <Pill color={sColor}>{STATE_LABELS_I18N[state] || tr('state.idle')}</Pill>}
             {/* Chips de categorías — clickeables: abren el menú para cambiarlas.
                 "arriba donde está el nombre", como pidió el user. */}
+            {!compact && !isPhone && bubbleGroup && (
+              <GroupChip group={bubbleGroup} title={tr('group.change_tooltip')}
+                onClick={() => setMenuOpen((o) => !o)}/>
+            )}
             {!compact && bubbleCategories.slice(0, isPhone ? 1 : undefined).map((category) => (
               <button
                 key={category.id}
@@ -654,6 +672,8 @@ export function AgentDetail({
               onChangeWorkspace={(ws) => { setMenuOpen(false); onChangeWorkspace(ws); }}
               onCloseBubble={() => { setMenuOpen(false); onClose(); }}
               onOpenInNewWindow={onOpenInNewWindow ? () => { setMenuOpen(false); onOpenInNewWindow(); } : undefined}
+              bubbleId={bubble.id}
+              groupId={bubble.groupId}
               currentCategoryIds={bubble.categoryIds}
               onToggleCategory={onToggleCategory}
             />

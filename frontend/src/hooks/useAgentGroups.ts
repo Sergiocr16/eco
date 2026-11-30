@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState, type DragEvent } from 'react';
 import type { Bubble } from '@/lib/types';
 import { workspaceName } from '@/lib/workspace-name';
+import { getBubbleGroups, type BubbleGroup } from '@/hooks/useBubbleGroups';
 
 // Agrupado y orden de los agentes por proyecto: lo comparten el menú lateral y la grilla
 // del inicio, así las dos listas se ven en el mismo orden.
 
 export const NO_WORKSPACE = '';
 
-export type Group = { key: string; name: string; agents: Bubble[] };
+/** Agentes de un mismo grupo dentro de un proyecto. */
+export type Subgroup = { group: BubbleGroup; agents: Bubble[] };
+/** Sección de la lista: un proyecto, con sus grupos y sus agentes sueltos. */
+export type Group = { key: string; name: string; agents: Bubble[]; subgroups: Subgroup[]; loose: Bubble[] };
 
 // Orden de los proyectos elegido por el usuario (claves de workspace). Los que
 // no están en la lista van después, alfabéticos.
@@ -129,7 +133,11 @@ export function useAgentReorder(groups: Group[], categoryIds: string[], enabled:
 // Dentro de cada proyecto los agentes van por categoría (en el orden de las categorías; sin
 // categoría al final) y, dentro de la misma, en el orden que el usuario les dio arrastrando; los
 // que nunca movió quedan arriba, el más reciente primero.
+// Dentro del proyecto, los agentes de un mismo grupo van juntos y primero (`subgroups`);
+// `loose` son los sueltos y `agents` todos, en el orden en que se ven.
 export function groupByWorkspace(bubbles: Bubble[], categoryIds: string[], order: string[], agentOrder: string[] = []): Group[] {
+  const bubbleGroups = getBubbleGroups();
+  const known = new Map(bubbleGroups.map((g, i) => [g.id, { g, i }]));
   const map = new Map<string, Bubble[]>();
   for (const b of bubbles) {
     const key = b.workspace ?? NO_WORKSPACE;
@@ -145,11 +153,14 @@ export function groupByWorkspace(bubbles: Bubble[], categoryIds: string[], order
     return i < 0 ? order.length : i;
   };
   return Array.from(map.entries())
-    .map(([key, agents]) => ({
-      key,
-      name: key ? workspaceName(key) : '',
-      agents: [...agents].sort((a, b) => catRank(a) - catRank(b) || manualRank(a) - manualRank(b) || recency(b) - recency(a)),
-    }))
+    .map(([key, agents]): Group => {
+      const sorted = [...agents].sort((a, b) => catRank(a) - catRank(b) || manualRank(a) - manualRank(b) || recency(b) - recency(a));
+      const subgroups = bubbleGroups
+        .map((group) => ({ group, agents: sorted.filter((b) => b.groupId === group.id) }))
+        .filter((sg) => sg.agents.length > 0);
+      const loose = sorted.filter((b) => !b.groupId || !known.has(b.groupId));
+      return { key, name: key ? workspaceName(key) : '', agents: [...subgroups.flatMap((sg) => sg.agents), ...loose], subgroups, loose };
+    })
     .sort((a, b) => (
       a.key === NO_WORKSPACE ? 1 : b.key === NO_WORKSPACE ? -1
         : groupRank(a.key) - groupRank(b.key) || a.name.localeCompare(b.name)

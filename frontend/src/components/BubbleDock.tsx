@@ -3,7 +3,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type CSSProperties,
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence, Reorder } from 'motion/react';
 import { useTokens } from '@/design/theme';
-import { IconHome } from '@/design/icons';
+import { IconGroup, IconHome } from '@/design/icons';
 import { cssZoom } from '@/lib/ui-zoom';
 import { isMobileNow } from '@/hooks/useMediaQuery';
 
@@ -21,6 +21,7 @@ import type { Bubble } from '@/lib/types';
 import { bubbleLetter } from '@/design/primitives';
 import { useBubbleBusy } from '@/hooks/usePtyBusyNotifier';
 import { useCategories, sortByCategory } from '@/hooks/useCategories';
+import { useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useT } from '@/hooks/useI18n';
 
 type Props = {
@@ -131,23 +132,31 @@ export function BubbleDock({ bubbles, activeBubbleId, onOpenAgent, railWidth = 6
   // Si hay más de un workspace en uso, agrupamos los iconos del dock por
   // carpeta — clusters separados por un divisor. Con una sola carpeta es una
   // lista plana.
+  // Los agentes de un grupo forman su propio cluster, antes que las carpetas.
+  const { byId: groupById } = useBubbleGroups();
   const wsGroups = (() => {
     const map = new Map<string, Bubble[]>();
     for (const b of bubbles) {
-      const key = b.workspace || '__none__';
+      const group = groupById(b.groupId);
+      const key = group ? `grp:${group.id}` : (b.workspace || '__none__');
       const arr = map.get(key);
       if (arr) arr.push(b);
       else map.set(key, [b]);
     }
-    return [...map.entries()].map(([key, items]) => ({
-      key,
-      label: key === '__none__'
-        ? tr('dock.no_folder')
-        : (key.split('/').filter(Boolean).pop() || key),
-      items: applyCustomOrder(items),
-    }));
+    const clusters = [...map.entries()].map(([key, items]) => {
+      const group = key.startsWith('grp:') ? groupById(key.slice(4)) : null;
+      return {
+        key,
+        label: group ? group.name : key === '__none__'
+          ? tr('dock.no_folder')
+          : (key.split('/').filter(Boolean).pop() || key),
+        isGroup: !!group,
+        items: applyCustomOrder(items),
+      };
+    });
+    return [...clusters.filter((c) => c.isGroup), ...clusters.filter((c) => !c.isGroup)];
   })();
-  const grouped = wsGroups.length > 1;
+  const grouped = wsGroups.length > 1 || wsGroups.some((g) => g.isGroup);
   const ordered = applyCustomOrder(bubbles);
 
   // Handler de reordenamiento: recibe la nueva lista del grupo y persiste el
@@ -277,7 +286,7 @@ export function BubbleDock({ bubbles, activeBubbleId, onOpenAgent, railWidth = 6
                     color: t.text1,
                     overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap',
                     pointerEvents: 'none', userSelect: 'none',
-                  }}>{g.label}</span>
+                  }}>{g.isGroup && <IconGroup size={10} strokeWidth={2.4} style={{ verticalAlign: '-1px', marginRight: 3 }}/>}{g.label}</span>
                   <Reorder.Group
                     axis="x"
                     values={g.items}

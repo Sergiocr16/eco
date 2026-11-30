@@ -36,7 +36,8 @@ REGLAS
 - wait_for_bubble vence a los timeout_s (default 55, máx 600): si dice que venció, volvé a llamarla; no asumas que terminó.
 - interrupt_bubble corta el turno (esc) o el proceso (ctrl_c). answer_bubble responde prompts interactivos.
 - Las categorías se crean desde la UI de Eco; set_bubble_category solo asigna existentes (nombre sin distinguir mayúsculas/acentos, o id). list_categories las lista.
-- rename_bubble, focus_bubble, set_bubble_category, close_bubble y create_bubble las aplica la UI de Eco: necesitan la app abierta (error eco.no_clients si no).
+- GRUPOS: juntan las bubbles que trabajan sobre lo mismo (p.ej. varias revisando una tarea); una bubble tiene un solo grupo. create_bubble { group } y set_bubble_group crean el grupo si no existe; create_group / update_group / delete_group / list_groups lo administran. archive_group archiva el grupo con todas sus bubbles (siguen juntas; restore: true lo trae de vuelta). delete_group solo disuelve el grupo, no cierra bubbles.
+- rename_bubble, focus_bubble, set_bubble_category, las tools de grupos, close_bubble y create_bubble las aplica la UI de Eco: necesitan la app abierta (error eco.no_clients si no).
 - dev_server usa el comando que el admin configuró para el workspace; get_bubble_diff muestra el diff del worktree o de un archivo.
 - Nunca cierres ni mandes input a bubbles que no te pidieron tocar: para experimentos creá una bubble nueva.
 

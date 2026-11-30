@@ -2,6 +2,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import type { Server, IncomingMessage } from 'node:http';
 import { spawn as ptySpawn, type IPty } from 'node-pty';
 import { homedir } from 'node:os';
+import { resolve } from 'node:path';
 import { existsSync } from 'node:fs';
 import { config, isAllowedWorkspace, hostAllowed } from './config.js';
 import { buildSafeEnv } from './security.js';
@@ -44,12 +45,26 @@ function ptyEnv(agent: AgentCli, ownerId?: string): Record<string, string> {
   }) as Record<string, string>;
 }
 
+// Al reabrir una burbuja (tras reiniciar Eco o cerrar la terminal) Claude retoma la última
+// conversación de su worktree en vez de arrancar vacío. Solo en el worktree propio: un cwd
+// compartido (workspace sin git) podría retomar la conversación de otra burbuja. Se exige que
+// el transcript tenga un turno real: `--continue` sin nada que retomar sale con error.
+function shouldResumeClaude(session: PtySession): boolean {
+  if (session.agent !== 'claude' || !session.bubbleId) return false;
+  if (resolve(session.cwd) !== resolve(homedir(), '.eco', 'worktrees', session.bubbleId)) return false;
+  try {
+    const st = getClaudeTranscriptState(session.cwd);
+    return !!st && (!!st.lastUserAt || !!st.lastAssistantAt);
+  } catch { return false; }
+}
+
 // Escribe el comando de arranque tras un delay corto: sin él, zsh todavía está
 // imprimiendo su prompt inicial y se come la entrada.
 function scheduleAgentLaunch(session: PtySession): void {
   if (process.env.ECO_PTY_AUTOCLAUDE === '0') return;
-  const command = LAUNCH_COMMAND[session.agent];
-  if (!command) return;
+  const base = LAUNCH_COMMAND[session.agent];
+  if (!base) return;
+  const command = shouldResumeClaude(session) ? `${base} --continue` : base;
   setTimeout(() => {
     if (session.exited) return;
     try { session.pty.write(`${command}\r`); } catch { /* noop */ }

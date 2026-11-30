@@ -16,6 +16,7 @@ import {
   setBubblesSnapshot, getBubblesSnapshot, findBubble, getAllSnapshots, type BubbleSummary,
   noteSyncFailure, getSyncFailure,
   setCategoriesSnapshot, getCategories, resolveCategory, waitForBubble,
+  setGroupsSnapshot, getGroups, resolveGroup, waitForSnapshot, type BubbleGroup,
 } from './bubbles-index.js';
 import { logEvent, queryEvents, AUDIT_EVENT_TYPES, type AuditEventType } from './audit-log.js';
 import {
@@ -166,6 +167,11 @@ const MCP_FREE: Array<{ method: string; path: string }> = [
   { method: 'POST', path: '/bubble/focus' },
   { method: 'POST', path: '/bubble/categories' },
   { method: 'GET', path: '/categories' },
+  { method: 'GET', path: '/groups' },
+  { method: 'POST', path: '/group/save' },
+  { method: 'POST', path: '/group/delete' },
+  { method: 'POST', path: '/group/archive' },
+  { method: 'POST', path: '/bubble/group' },
   { method: 'POST', path: '/bubble/dev' },
   { method: 'POST', path: '/bubble/diff' },
   { method: 'POST', path: '/bubble/browser' },
@@ -1840,13 +1846,15 @@ const BubbleCreateSchema = z.object({
   // Qué CLI arranca en el PTY headless de la bubble. Omitirlo = 'claude'
   // (retrocompatible con callers MCP viejos).
   agent: z.enum(['claude', 'codex']).optional(),
+  // Grupo (nombre o id) al que entra la bubble; si no existe, se crea.
+  group: z.string().trim().min(1).max(80).optional(),
 });
-app.post('/bubble/create', (req: Request, res: Response) => {
+app.post('/bubble/create', async (req: Request, res: Response) => {
   const parsed = BubbleCreateSchema.safeParse(req.body);
   if (!parsed.success) {
     return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
   }
-  const { title, workspace, baseBranch, initialPrompt, agent } = parsed.data;
+  const { title, workspace, baseBranch, initialPrompt, agent, group } = parsed.data;
   // Dueño: el usuario de la sesión, o el usuario de máquina (último login)
   // para el MCP server, que entra con el token de máquina.
   const creatorId = req.ecoUser?.id ?? getMachineUser() ?? undefined;
@@ -1857,6 +1865,13 @@ app.post('/bubble/create', (req: Request, res: Response) => {
   const uiOpen = creatorId ? wsClientCountForUser(creatorId) > 0 : wsClientCount() > 0;
   if (!uiOpen) {
     return errResponse(res, 409, 'eco.no_clients', 'Abrí Eco para que reciba el comando');
+  }
+
+  let groupInfo: BubbleGroup | null = null;
+  if (group && creatorId) {
+    const g = await ensureGroup(creatorId, group);
+    if (!g.ok) return errResponse(res, 409, g.code, g.message);
+    groupInfo = g.group;
   }
 
   const bubbleId = newBubbleId();
@@ -1877,6 +1892,7 @@ app.post('/bubble/create', (req: Request, res: Response) => {
     focus: true,
     ...(workspace ? { workspace } : {}),
     ...(baseBranch ? { baseBranch } : {}),
+    ...(groupInfo ? { groupId: groupInfo.id } : {}),
   };
   if (creatorId) broadcastClientActionToUser(creatorId, openAction);
   else broadcastClientAction(openAction);
@@ -1899,6 +1915,7 @@ app.post('/bubble/create', (req: Request, res: Response) => {
     bubbleId,
     workspace: workspace ?? null,
     worktreePath,
+    group: groupInfo ? { id: groupInfo.id, name: groupInfo.name } : null,
   });
 });
 
@@ -2089,6 +2106,7 @@ async function buildBubbleStatus(
       archived: bubble.archived,
       updatedAt: bubble.updatedAt,
       categories: (bubble.categoryIds ?? []).map((id) => categories.find((c) => c.id === id) ?? { id, name: id, color: '' }),
+      group: bubble.groupId ? (getGroups(bubble.ownerId).find((g) => g.id === bubble.groupId) ?? null) : null,
     },
     state,
     reason,
@@ -2285,6 +2303,166 @@ app.post('/bubble/categories', async (req: Request, res: Response) => {
 app.get('/categories', (req: Request, res: Response) => {
   const uid = req.ecoUser?.id ?? getMachineUser();
   res.json({ ok: true, categories: uid ? getCategories(uid) : [] });
+});
+
+// ─── Grupos de agentes (tools *_group del MCP) ───────────────────────────
+// La autoridad es el store del frontend (Firestore): cada cambio se delega a la
+// UI del dueño y se confirma contra el snapshot del siguiente /bubbles/sync.
+const GROUP_CONFIRM_MS = 20_000;
+
+type EnsuredGroup =
+  | { ok: true; group: BubbleGroup; created: boolean; confirmed: boolean }
+  | { ok: false; code: string; message: string };
+
+/** Devuelve el grupo (nombre o id); si no existe lo crea a través de la UI. */
+async function ensureGroup(uid: string, nameOrId: string): Promise<EnsuredGroup> {
+  const r = resolveGroup(uid, nameOrId);
+  if (r.ok && (!r.group.archived || r.group.id === nameOrId)) return { ok: true, group: r.group, created: false, confirmed: true };
+  if (!r.ok && r.code === 'group.ambiguous') {
+    return { ok: false, code: r.code, message: `Varios grupos se llaman "${nameOrId}"; usá el id.` };
+  }
+  if (wsClientCountForUser(uid) === 0) {
+    return { ok: false, code: 'eco.no_clients', message: 'Abrí Eco para que reciba el comando' };
+  }
+  const id = `grp_${randomBytes(6).toString('hex')}`;
+  const group: BubbleGroup = { id, name: nameOrId };
+  broadcastClientActionToUser(uid, { kind: 'upsert_group', group: { id, name: nameOrId } });
+  const confirmed = await waitForSnapshot(uid, () => getGroups(uid).some((g) => g.id === id), UI_CONFIRM_MS);
+  return { ok: true, group: getGroups(uid).find((g) => g.id === id) ?? group, created: true, confirmed };
+}
+
+function groupCaller(req: Request, res: Response): string | null {
+  const uid = req.ecoUser?.id ?? getMachineUser();
+  if (!uid) { errResponse(res, 401, 'auth.session_invalid', 'Sesión inválida'); return null; }
+  return uid;
+}
+
+function groupNotFound(res: Response, r: { code: string; available: string[] }, wanted: string): void {
+  const list = r.available.length > 0 ? r.available.join(', ') : '(ninguno)';
+  errResponse(res, r.code === 'group.ambiguous' ? 409 : 404, r.code,
+    r.code === 'group.ambiguous'
+      ? `Varios grupos se llaman "${wanted}"; usá el id. Disponibles: ${list}`
+      : `No existe el grupo "${wanted}". Disponibles: ${list}`);
+}
+
+app.get('/groups', (req: Request, res: Response) => {
+  const uid = req.ecoUser?.id ?? getMachineUser();
+  if (!uid) return res.json({ ok: true, groups: [] });
+  const bubbles = getBubblesSnapshot(uid).bubbles;
+  res.json({
+    ok: true,
+    groups: getGroups(uid).map((g) => {
+      const members = bubbles.filter((b) => b.groupId === g.id);
+      return { ...g, archived: !!g.archived, bubbles: members.map((b) => ({ id: b.id, title: b.title, archived: b.archived })) };
+    }),
+  });
+});
+
+const GroupSaveSchema = z.object({
+  // Sin `group` crea; con `group` (nombre o id) edita ese.
+  group: z.string().trim().min(1).max(80).optional(),
+  name: z.string().trim().min(1).max(80).optional(),
+});
+app.post('/group/save', async (req: Request, res: Response) => {
+  const parsed = GroupSaveSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  const uid = groupCaller(req, res);
+  if (!uid) return;
+  const { group, name } = parsed.data;
+  if (!group) {
+    if (!name) return errResponse(res, 400, 'http.invalid_body', 'name requerido para crear un grupo');
+    const g = await ensureGroup(uid, name);
+    if (!g.ok) return errResponse(res, 409, g.code, g.message);
+    return res.json({ ok: true, group: g.group, created: g.created, confirmed: g.confirmed });
+  }
+  const r = resolveGroup(uid, group);
+  if (!r.ok) return groupNotFound(res, r, group);
+  if (!name) return res.json({ ok: true, group: r.group, created: false, confirmed: true, unchanged: true });
+  if (!requireUiForOwner(res, uid)) return;
+  const next = { id: r.group.id, name };
+  broadcastClientActionToUser(uid, { kind: 'upsert_group', group: next });
+  const confirmed = await waitForSnapshot(uid, () => {
+    const g = getGroups(uid).find((x) => x.id === next.id);
+    return !!g && g.name === next.name;
+  }, UI_CONFIRM_MS);
+  res.json({ ok: true, group: { ...r.group, ...next }, created: false, confirmed });
+});
+
+const GroupRefSchema = z.object({
+  group: z.string().trim().min(1).max(80),
+  archived: z.boolean().optional(),
+});
+// Borra el grupo; sus bubbles quedan sueltas (no se archivan ni se eliminan).
+app.post('/group/delete', async (req: Request, res: Response) => {
+  const parsed = GroupRefSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  const uid = groupCaller(req, res);
+  if (!uid) return;
+  const r = resolveGroup(uid, parsed.data.group);
+  if (!r.ok) return groupNotFound(res, r, parsed.data.group);
+  if (!requireUiForOwner(res, uid)) return;
+  const id = r.group.id;
+  const released = getBubblesSnapshot(uid).bubbles.filter((b) => b.groupId === id).length;
+  broadcastClientActionToUser(uid, { kind: 'delete_group', groupId: id });
+  const confirmed = await waitForSnapshot(uid, () => !getGroups(uid).some((g) => g.id === id), UI_CONFIRM_MS);
+  res.json({ ok: true, group: r.group, released, confirmed });
+});
+
+// Archiva (o restaura) el grupo con todas sus bubbles; siguen en el grupo.
+app.post('/group/archive', async (req: Request, res: Response) => {
+  const parsed = GroupRefSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  const uid = groupCaller(req, res);
+  if (!uid) return;
+  const r = resolveGroup(uid, parsed.data.group);
+  if (!r.ok) return groupNotFound(res, r, parsed.data.group);
+  if (!requireUiForOwner(res, uid)) return;
+  const id = r.group.id;
+  const archived = parsed.data.archived ?? true;
+  const members = () => getBubblesSnapshot(uid).bubbles.filter((b) => b.groupId === id);
+  const count = members().length;
+  broadcastClientActionToUser(uid, { kind: 'archive_group', groupId: id, archived });
+  const confirmed = await waitForSnapshot(uid, () => {
+    const g = getGroups(uid).find((x) => x.id === id);
+    return !!g && !!g.archived === archived && members().every((b) => b.archived === archived);
+  }, GROUP_CONFIRM_MS);
+  res.json({ ok: true, group: { ...r.group, archived }, bubbles: count, confirmed });
+});
+
+const BubbleGroupSchema = z.object({
+  bubbleId: z.string().min(1).max(128),
+  // null / omitido = sacarla del grupo. Un nombre que no existe crea el grupo.
+  group: z.string().trim().min(1).max(80).nullable().optional(),
+});
+app.post('/bubble/group', async (req: Request, res: Response) => {
+  const parsed = BubbleGroupSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  const bubble = resolveOwnedBubble(req, res, parsed.data.bubbleId);
+  if (!bubble) return;
+  let target: BubbleGroup | null = null;
+  let created = false;
+  if (parsed.data.group) {
+    const g = await ensureGroup(bubble.ownerId, parsed.data.group);
+    if (!g.ok) return errResponse(res, 409, g.code, g.message);
+    target = g.group;
+    created = g.created;
+  }
+  const nextId = target?.id ?? null;
+  if ((bubble.groupId ?? null) === nextId) {
+    return res.json({ ok: true, bubbleId: bubble.id, group: target, created, confirmed: true, unchanged: true });
+  }
+  if (!requireUiForOwner(res, bubble.ownerId)) return;
+  broadcastClientActionToUser(bubble.ownerId, { kind: 'set_bubble_group', id: bubble.id, groupId: nextId });
+  const w = await waitForBubble(bubble.ownerId, bubble.id, (b) => !!b && (b.groupId ?? null) === nextId, UI_CONFIRM_MS);
+  res.json({ ok: true, bubbleId: bubble.id, group: target, created, confirmed: w.confirmed });
 });
 
 // Dev server de la bubble con la config del workspace (la define el admin en
@@ -2634,11 +2812,13 @@ app.get('/bubbles', (req: Request, res: Response) => {
   const running = new Set(runningPtyBubbleIds());
   const busy = new Set(busyPtyBubbleIds());
   const categories = uid ? getCategories(uid) : [];
+  const groups = uid ? getGroups(uid) : [];
   const bubbles = snap.bubbles.map((b) => ({
     ...b,
     running: running.has(b.id),
     busy: busy.has(b.id),
     categories: (b.categoryIds ?? []).map((id) => categories.find((c) => c.id === id)?.name ?? id),
+    ...(b.groupId ? { group: groups.find((g) => g.id === b.groupId)?.name ?? b.groupId } : {}),
   }));
   const failure = uid ? getSyncFailure(uid) : null;
   res.json({ ok: true, bubbles, lastSync: snap.lastSync, syncError: failure ? { ...failure, hint: syncFailureHint(failure) } : null });
@@ -2659,6 +2839,7 @@ const BubblesSyncSchema = z.object({
     lastMsgPreview: z.string().max(400).optional(),
     categoryIds: z.array(z.string().max(64)).max(20).optional(),
     baseBranch: z.string().max(256).optional(),
+    groupId: z.string().max(64).optional(),
   // Las archivadas viajan también (el MCP las lista, las borra en permanente y
   // confirma archivados contra este snapshot), así que el cap tiene que
   // aguantar el total histórico del usuario. Con 500 un usuario real quedó
@@ -2669,6 +2850,11 @@ const BubblesSyncSchema = z.object({
     name: z.string().max(80),
     color: z.string().max(32),
   })).max(200).optional(),
+  groups: z.array(z.object({
+    id: z.string().min(1).max(64),
+    name: z.string().max(80),
+    archived: z.boolean().optional(),
+  })).max(1000).optional(),
 });
 app.post('/bubbles/sync', (req: Request, res: Response) => {
   const uid = req.ecoUser?.id;
@@ -2694,8 +2880,10 @@ app.post('/bubbles/sync', (req: Request, res: Response) => {
       ...(b.lastMsgPreview ? { lastMsgPreview: b.lastMsgPreview.slice(0, 160) } : {}),
       ...(b.categoryIds ? { categoryIds: b.categoryIds } : {}),
       ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
+      ...(b.groupId ? { groupId: b.groupId } : {}),
     }));
   if (parsed.data.categories) setCategoriesSnapshot(uid, parsed.data.categories);
+  if (parsed.data.groups) setGroupsSnapshot(uid, parsed.data.groups);
   // Detección de creación de agente: bubbles nuevas en este sync → bitácora.
   // El frontend crea las bubbles localmente (no vía /bubble/create), así que el
   // sync es el único punto donde el backend ve un agente nuevo de la UI.

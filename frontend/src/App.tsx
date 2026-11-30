@@ -22,6 +22,9 @@ import { emit as ecoEmit } from './lib/eco-bus';
 import { queueBrowserOpen, noteBrowserActivity } from './lib/browser-pending';
 import { hydrateDocs, startUserDocListeners } from './lib/user-sync';
 import { hydrateCategories } from './hooks/useCategories';
+import {
+  getBubbleGroupById, hydrateBubbleGroups, removeBubbleGroup, setBubbleGroupArchived, setGroupOps, upsertBubbleGroup,
+} from './hooks/useBubbleGroups';
 import { hydratePrefs } from './lib/prefs-sync';
 import { hydrateReviewAll } from './hooks/useReviewState';
 import { hydrateNotesAll } from './components/NotesPanel/types';
@@ -244,6 +247,8 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
       // locales viejas — Firestore es la única fuente de verdad).
       const cat = docs['categories'];
       hydrateCategories(cat?.value ?? [], cat?.updatedAt ?? Date.now());
+      const grp = docs['groups'];
+      hydrateBubbleGroups(grp?.value ?? [], grp?.updatedAt ?? Date.now());
       const prefs = docs['prefs'];
       if (prefs) hydratePrefs(prefs.value, prefs.updatedAt);
       hydrateReviewAll(docs);
@@ -305,6 +310,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
               focus: action.focus,
               workspace: action.workspace,
               baseBranch: action.baseBranch ?? defaultBaseBranchForWorkspace(),
+              groupId: action.groupId,
             });
             return;
           case 'archive_bubble':
@@ -346,6 +352,19 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
             return;
           case 'set_bubble_categories':
             bubbles.setBubbleCategories(action.id, action.categoryIds);
+            return;
+          case 'upsert_group':
+            upsertBubbleGroup(action.group);
+            return;
+          case 'delete_group':
+            groupOpsRef.current.dissolve(action.groupId);
+            return;
+          case 'archive_group':
+            if (action.archived) groupOpsRef.current.archive(action.groupId);
+            else groupOpsRef.current.restore(action.groupId);
+            return;
+          case 'set_bubble_group':
+            bubbles.setBubbleGroup(action.id, action.groupId ?? undefined);
             return;
         }
       },
@@ -517,6 +536,48 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
       handleBackFromDetail();
     }
   }
+
+  // Operaciones de grupo que tocan agentes; el resto de la UI las toma del
+  // registro de useBubbleGroups. Sin diálogo: quien las llama ya confirmó.
+  const groupOpsRef = useRef({
+    assign: (_bubbleId: string, _groupId: string | undefined) => {},
+    archive: (_groupId: string) => {},
+    restore: (_groupId: string) => {},
+    dissolve: (_groupId: string) => {},
+  });
+  groupOpsRef.current = {
+    assign: (bubbleId, groupId) => bubbles.setBubbleGroup(bubbleId, groupId),
+    archive: (groupId) => {
+      if (!getBubbleGroupById(groupId)) return;
+      setBubbleGroupArchived(groupId, true);
+      for (const b of bubbles.bubbles) {
+        if (b.groupId !== groupId || b.archived) continue;
+        bubbles.archiveBubble(b.id);
+        finishCloseUi(b.id);
+      }
+    },
+    restore: (groupId) => {
+      setBubbleGroupArchived(groupId, false);
+      for (const b of bubbles.bubbles) {
+        if (b.groupId === groupId && b.archived) bubbles.unarchiveBubble(b.id);
+      }
+    },
+    dissolve: (groupId) => {
+      for (const b of bubbles.bubbles) {
+        if (b.groupId === groupId) bubbles.setBubbleGroup(b.id, undefined);
+      }
+      removeBubbleGroup(groupId);
+    },
+  };
+  useEffect(() => {
+    setGroupOps({
+      assign: (b, g) => groupOpsRef.current.assign(b, g),
+      archive: (g) => groupOpsRef.current.archive(g),
+      restore: (g) => groupOpsRef.current.restore(g),
+      dissolve: (g) => groupOpsRef.current.dissolve(g),
+    });
+    return () => setGroupOps(null);
+  }, []);
 
   function confirmCloseNow() {
     if (!confirmCloseId) return;

@@ -1,5 +1,6 @@
 import type { Bubble } from '@/lib/types';
 import { categoryRank, sortByCategory } from '@/hooks/useCategories';
+import { getBubbleGroupById } from '@/hooks/useBubbleGroups';
 
 // Posiciones del grafo. Es el mismo motor de órbitas de antes (arco horizontal
 // de carpetas bajo el núcleo, abanico de agentes hacia afuera, plano inclinado
@@ -9,6 +10,9 @@ import { categoryRank, sortByCategory } from '@/hooks/useCategories';
 export const HUB_R = 70;
 export const PROJECT_R = 48;
 export const OWNER_R = 40;
+/** Un grupo: más chico que su proyecto, más grande que un agente. */
+export const GROUP_R = 41;
+export const projectR = (pr: { isGroup?: boolean }) => (pr.isGroup ? GROUP_R : PROJECT_R);
 export const AGENT_R = 34;
 /** Las herramientas de un agente (terminal, navegador, …) son lunas: puntos de color en un anillo fino. */
 export const MOON_R = 4.5;
@@ -36,6 +40,8 @@ export type ProjectNode = {
   angleDeg: number; x: number; y: number;
   parentX: number; parentY: number; parentR: number; parentKey: string;
   active: boolean; activeCount: number;
+  /** Nodo de un grupo de agentes: cuelga de su proyecto (`parentKey`) y sus agentes cuelgan de él. */
+  isGroup?: boolean;
 };
 
 export type AgentNode = {
@@ -68,6 +74,7 @@ export type LayoutInput = {
 export const HUB_GROUP = 'hub';
 
 const SEP = '\u0001';
+const GROUP_PREFIX = 'grp:';
 const byRecent = (items: Bubble[]) =>
   sortByCategory([...items].sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)));
 
@@ -89,6 +96,11 @@ function groupByWorkspace(input: LayoutInput) {
       ownerId: owner ? (key.split(SEP)[0] ?? '__none__') : undefined,
     };
   });
+}
+
+/** El nodo `key` es `parent` o un grupo de agentes que cuelga de él. */
+export function belongsTo(key: string, parent: string): boolean {
+  return key === parent || key.startsWith(parent + SEP + GROUP_PREFIX);
 }
 
 function arcAngle(i: number, n: number): number {
@@ -246,11 +258,37 @@ function levelSlots(breaks: boolean[], centerDeg: number, spread: number): Array
   return pos.map((q) => ({ deg: centerDeg - RING_ARC_DEG / 2 + (q / units) * RING_ARC_DEG, r }));
 }
 
-function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): AgentNode[] {
-  return projects.flatMap((p) => {
-    const m = p.items.length;
-    // Los agentes ya vienen ordenados por categoría: el hueco separa un grupo del siguiente.
-    const breaks = p.items.map((b, j) => j > 0 && categoryOf(b) !== categoryOf(p.items[j - 1]!));
+/** Un grupo se aleja del proyecto este tanto más que un agente: deja lugar al abanico de los suyos. */
+const GROUP_OUT = 150;
+
+type Child = { bubble: Bubble; sub?: undefined } | { bubble?: undefined; sub: { id: string; name: string; items: Bubble[] } };
+
+// Hijos de un proyecto: sus grupos (cada uno ocupa un lugar del abanico, como un agente) y los
+// agentes sueltos. Los agentes de un grupo se reparten alrededor del nodo del grupo.
+function childrenOf(p: ProjectNode): Child[] {
+  if (p.isGroup) return p.items.map((bubble) => ({ bubble }));
+  const subs = new Map<string, { id: string; name: string; items: Bubble[] }>();
+  const loose: Child[] = [];
+  for (const b of p.items) {
+    const g = getBubbleGroupById(b.groupId);
+    if (!g) { loose.push({ bubble: b }); continue; }
+    const sub = subs.get(g.id);
+    if (sub) sub.items.push(b); else subs.set(g.id, { id: g.id, name: g.name, items: [b] });
+  }
+  // Los grupos van al medio del abanico: es el lado que mira lejos de eco, donde hay lugar para los suyos.
+  const half = Math.ceil(loose.length / 2);
+  return [...loose.slice(0, half), ...[...subs.values()].map((sub) => ({ sub })), ...loose.slice(half)];
+}
+
+function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): { agents: AgentNode[]; groups: ProjectNode[] } {
+  const agents: AgentNode[] = [];
+  const groups: ProjectNode[] = [];
+  for (const p of projects) {
+    const kids = childrenOf(p);
+    const m = kids.length;
+    // Los agentes ya vienen por categoría: el hueco separa un tramo del siguiente (y a los grupos).
+    const rank = (c: Child) => (c.sub ? -1 : categoryOf(c.bubble));
+    const breaks = kids.map((c, j) => j > 0 && rank(c) !== rank(kids[j - 1]!));
     const counts: number[] = [];
     breaks.forEach((br, j) => { if (j === 0 || br) counts.push(1); else counts[counts.length - 1]!++; });
     const slots = m <= FAN_MAX ? null
@@ -260,36 +298,55 @@ function layoutProjectAgents(input: LayoutInput, projects: ProjectNode[]): Agent
     let units = 0;
     const fanPos = breaks.map((br, j) => { units += j === 0 ? 0 : 1 + (br ? CATEGORY_GAP : 0); return units; });
     const arcSpan = Math.min(300, 70 + (units + 1) * 38);
-    return p.items.map((b, j) => {
+    kids.forEach((c, j) => {
       const slot = slots?.[j];
       const deg = slot ? slot.deg : m === 1 ? p.angleDeg : p.angleDeg - arcSpan / 2 + (fanPos[j]! / units) * arcSpan;
       const stagger = input.singleLevel ? 0 : (j % 2) * 28 * LAYOUT_K;
-      const r = slot ? slot.r : (baseR + stagger) * input.spreadNodes;
+      const out = c.sub ? GROUP_OUT * LAYOUT_K * input.spreadNodes : 0;
+      const r = (slot ? slot.r : (baseR + stagger) * input.spreadNodes) + out;
       // Los anillos no se aplastan: con muchos agentes el achatado los encimaba.
       const squash = slot ? 1 : TILT;
       const ph = (deg * Math.PI) / 180;
-      const off = input.agentOffsets[b.id] ?? { dx: 0, dy: 0 };
-      return {
-        bubble: b, flags: input.flagsOf(b), group: p.key,
-        parentX: p.x, parentY: p.y, parentR: PROJECT_R,
+      if (c.sub) {
+        const key = `${p.key}${SEP}${GROUP_PREFIX}${c.sub.id}`;
+        const off = input.wsOffsets[key] ?? { dx: 0, dy: 0 };
+        groups.push({
+          key, label: c.sub.name, items: c.sub.items, ownerId: p.ownerId, isGroup: true,
+          angleDeg: deg,
+          x: p.x + Math.cos(ph) * r + off.dx,
+          y: p.y + Math.sin(ph) * r * squash + off.dy,
+          parentX: p.x, parentY: p.y, parentR: PROJECT_R, parentKey: p.key,
+          ...projectActivity(input, c.sub.items),
+        });
+        return;
+      }
+      const off = input.agentOffsets[c.bubble.id] ?? { dx: 0, dy: 0 };
+      agents.push({
+        bubble: c.bubble, flags: input.flagsOf(c.bubble), group: p.key,
+        parentX: p.x, parentY: p.y, parentR: projectR(p),
         x: p.x + Math.cos(ph) * r + off.dx,
         y: p.y + Math.sin(ph) * r * squash + off.dy,
-      };
+      });
     });
-  });
+  }
+  if (groups.length > 0) agents.push(...layoutProjectAgents(input, groups).agents);
+  return { agents, groups };
 }
 
 export function computeLayout(input: LayoutInput): GraphLayout {
   const cx = input.W / 2, cy = input.H / 2;
   const groups = groupByWorkspace(input);
   // En modo owner siempre jerárquico: cada usuario tiene su nodo aunque haya uno solo.
-  const hierarchical = input.groupMode === 'owner' || groups.length > 1;
+  // Con algún grupo también: el grupo cuelga del nodo de su proyecto.
+  const hierarchical = input.groupMode === 'owner' || groups.length > 1
+    || input.bubbles.some((b) => !!getBubbleGroupById(b.groupId));
   if (!hierarchical) {
     return { hierarchical, owners: [], projects: [], agents: layoutFlatAgents(input, cx, cy) };
   }
   const owners = layoutOwners(input, cx, cy);
   const projects = layoutProjects(input, groups, owners, cx, cy);
-  return { hierarchical, owners, projects, agents: layoutProjectAgents(input, projects) };
+  const children = layoutProjectAgents(input, projects);
+  return { hierarchical, owners, projects: [...projects, ...children.groups], agents: children.agents };
 }
 
 /** Ángulos de las lunas: abanico de 50° por ítem. Con las órbitas en marcha parte de un ángulo
@@ -323,7 +380,8 @@ export function projectBox(l: GraphLayout, key: string): Box | null {
   const p = l.projects.find((x) => x.key === key);
   if (!p) return null;
   let b = grow(EMPTY, p.x, p.y, PROJECT_R + 60);
-  for (const a of l.agents) if (a.group === key) b = grow(b, a.x, a.y, AGENT_REACH);
+  for (const g of l.projects) if (g.key !== key && belongsTo(g.key, key)) b = grow(b, g.x, g.y, PROJECT_R + 60);
+  for (const a of l.agents) if (belongsTo(a.group, key)) b = grow(b, a.x, a.y, AGENT_REACH);
   return b;
 }
 

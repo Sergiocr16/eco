@@ -109,6 +109,8 @@ Floating:
 
 Shell: `.eco-sidebar` (`--mini`), `.eco-agent-row`, `.eco-tilegroup`, `.eco-agent-tile`, `.eco-bottomnav`.
 
+Agent groups: `.eco-groupsec` (tray around a group's rows in the sidebar, `--card`), `.eco-groupsec--grid` (same in the Dashboard grid, `--bg`, radius 22) and `.eco-tilesub` (compact sidebar, `--bg`). A group is a borderless tray one surface tone away from its container, never an outline. Groups have no color of their own: the group icon (`IconGroup`) always uses `--group` (`#e8b48a` dark, `#a35f2b` light, a lighter tone of the accent family); nothing else in a group is tinted.
+
 If a pattern appears in two places and has no class, add a class to `eco.css` and list it here instead of repeating inline styles.
 
 ## 5. Primitives (`design/primitives.tsx`)

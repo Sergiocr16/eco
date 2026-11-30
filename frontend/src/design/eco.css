@@ -10,7 +10,7 @@
   --brand: #d98562;
   --ac: #d98562; --ac-tx: #1c1b19; --ac-soft: rgba(217,133,98,.12); --ac-line: rgba(217,133,98,.32);
   --ok: #86bd92; --ok-soft: rgba(134,189,146,.14); --warn: #e0b05c; --warn-soft: rgba(224,176,92,.14);
-  --err: #e07f7a; --info: #86aee0; --scrim: rgba(0,0,0,.5);
+  --err: #e07f7a; --info: #86aee0; --group: #e8b48a; --scrim: rgba(0,0,0,.5);
   --shadow-md: 0 1px 2px rgba(0,0,0,.3), 0 6px 18px -10px rgba(0,0,0,.5);
   --shadow-lg: 0 10px 30px rgba(0,0,0,.4);
   --font-sans: "Hanken Grotesk Variable", "Hanken Grotesk", -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
@@ -22,7 +22,7 @@
   --page-pad: 28px 32px 32px;
 }
 
-html[data-theme="light"] { --brand: #b5532f; }
+html[data-theme="light"] { --brand: #b5532f; --group: #a35f2b; }
 
 /* ───────── Base ───────── */
 .eco-app {
@@ -286,6 +286,19 @@ html[data-theme="light"] { --brand: #b5532f; }
   background: var(--card); color: var(--tx); white-space: nowrap; max-width: 100%;
 }
 .eco-chip--on-card { background: var(--raised); }
+.eco-chip--sm { font-size: 11.5px; padding: 2px 9px; gap: 6px; }
+/* Grupo de agentes: marca cuadrada (las categorías usan punto redondo). */
+/* Grupo de agentes dentro de un proyecto: una bandeja con otro tono de fondo, sin borde ni color. */
+.eco-groupsec {
+  display: flex; flex-direction: column; gap: 1px;
+  margin: 4px 0; padding: 2px 0 4px; border-radius: 14px; background: var(--card);
+}
+.eco-groupsec--grid { margin: 0; padding: 12px; border-radius: 22px; gap: 10px; background: var(--bg); }
+.eco-tilesub {
+  display: flex; flex-direction: column; align-items: center; gap: 7px;
+  padding: 7px 4px; border-radius: 14px; background: var(--bg); color: var(--tx2);
+}
+.eco-groupsec .eco-sidebar__group { color: var(--tx); font-weight: 500; }
 .eco-chip--accent { background: var(--ac-soft); color: var(--ac); }
 .eco-chip--ok { background: var(--ok-soft); color: var(--ok); }
 .eco-chip--warn { background: var(--warn-soft); color: var(--warn); }

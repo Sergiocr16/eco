@@ -6,12 +6,13 @@ import { useT } from '@/hooks/useI18n';
 import { emit as ecoEmit } from '@/lib/eco-bus';
 import { useBusyBubbleIds } from '@/hooks/usePtyBusyNotifier';
 import { useCategories, getCategoryById } from '@/hooks/useCategories';
+import { useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useBubbleHasFilesMap } from '@/hooks/useGitChanges';
 import { useIsPhone } from '@/hooks/useMediaQuery';
 import { useDashboardFocus } from '@/hooks/useDashboardFocus';
 import { cssZoom, vh } from '@/lib/ui-zoom';
-import { computeLayout, fitScale, HUB_GROUP, layoutBox, MOON_ORBIT, MOON_R, MOON_ZOOM, projectBox, type AgentFlags, type GraphLayout } from './layout';
-import { categoryStateColor, graphPalette, projectColor, type GraphMode, type SatKind } from './palette';
+import { belongsTo, computeLayout, fitScale, HUB_GROUP, layoutBox, MOON_ORBIT, MOON_R, MOON_ZOOM, projectBox, type AgentFlags, type GraphLayout } from './layout';
+import { categoryStateColor, graphPalette, projectNodeColor, type GraphMode, type SatKind } from './palette';
 import { buildAgentLook, SEL_HUB, selAgent, selProject, type AgentLook, type Selection } from './model';
 import { AgentNodeView, GraphEdges, HubNode, OwnerNodeView, ProjectNodeView, type NodeCtx } from './GraphNodes';
 import { GraphControls, GraphDetail, GraphHeader, GraphLegend, GraphTopRight, type Detail } from './GraphOverlay';
@@ -132,6 +133,8 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
   const phone = useIsPhone();
   const reduced = useReducedMotion();
   const { categories } = useCategories();
+  // El layout lee los grupos del store: suscribirse lo recalcula cuando cambian.
+  useBubbleGroups();
   const prefs = useGraphPrefs();
   const signals = useAgentSignals();
   const busyIds = useBusyBubbleIds();
@@ -225,10 +228,21 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
   // alrededor del proyecto se suma a sus desplazamientos, como si se hubieran arrastrado.
   const orbitCommitRef = useRef(false);
   function commitOrbit(key: string, yaw: number) {
-    const agents = layoutRef.current.agents.filter((a) => a.group === key);
+    const agents = layoutRef.current.agents.filter((a) => belongsTo(a.group, key));
     if (agents.length === 0) { motion.orbitCommitted(); return; }
     const c = Math.cos(yaw), sn = Math.sin(yaw);
     orbitCommitRef.current = true;
+    // Los grupos del proyecto giraron con él: su lugar respecto del proyecto también se guarda.
+    const nested = layoutRef.current.projects.filter((g) => g.key !== key && belongsTo(g.key, key));
+    if (nested.length > 0) prefs.setWsOffsets((prev) => {
+      const next = { ...prev };
+      for (const g of nested) {
+        const ox = g.x - g.parentX, oy = g.y - g.parentY;
+        const cur = prev[g.key] ?? { dx: 0, dy: 0 };
+        next[g.key] = { dx: cur.dx + (ox * c - oy * sn - ox), dy: cur.dy + (ox * sn + oy * c - oy) };
+      }
+      return next;
+    });
     prefs.setAgentOffsets((prev) => {
       const next = { ...prev };
       for (const a of agents) {
@@ -267,7 +281,8 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
     prefs.setWsOffsets((prev) => {
       const next = { ...prev };
       for (const pr of L.projects) {
-        const d = rotDelta(pr.x - cx, pr.y - cy, yawP);
+        // Un grupo se guarda respecto de su proyecto, que ya giró: solo queda su giro alrededor de él.
+        const d = pr.isGroup ? rotDelta(pr.x - pr.parentX, pr.y - pr.parentY, yawP) : rotDelta(pr.x - cx, pr.y - cy, yawP);
         const cur = prev[pr.key] ?? { dx: 0, dy: 0 };
         next[pr.key] = { dx: cur.dx + d.dx, dy: cur.dy + d.dy };
       }
@@ -659,7 +674,7 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
       </div>
       <GraphHeader tr={tr} full={full} hierarchical={layout.hierarchical} actions={phone ? viewActions : null}
         globe={globe && canGlobe} globeAvailable={canGlobe} agentZoom={agentZoom !== null} phone={phone}
-        focus={focusedProject ? { name: focusedProject.label, color: projectColor(p, focusedProject.key), onBack: exitProject } : null}/>
+        focus={focusedProject ? { name: focusedProject.label, color: projectNodeColor(p, focusedProject), onBack: exitProject } : null}/>
       {!phone && (
         <GraphTopRight full={full} actions={viewActions}>
           {legend.length > 0 ? <GraphLegend tr={tr} items={legend}/> : null}
@@ -728,10 +743,11 @@ function buildDetail(o: {
   if (selected.startsWith('p:')) {
     const pr = layout.projects.find((x) => selProject(x.key) === selected);
     if (pr) {
-      const color = projectColor(p, pr.key);
+      const color = projectNodeColor(p, pr);
       return {
-        kind: tr('graph.kind.project'), name: pr.label, info: countParts(tr, pr.items.length, pr.activeCount), color,
-        glyph: { type: 'project' }, moons: [color],
+        kind: tr(pr.isGroup ? 'graph.kind.group' : 'graph.kind.project'), name: pr.label,
+        info: countParts(tr, pr.items.length, pr.activeCount), color,
+        glyph: { type: pr.isGroup ? 'group' : 'project' }, moons: [color],
       };
     }
   }
@@ -745,11 +761,13 @@ function buildDetail(o: {
       };
     }
   }
+  // Los grupos cuelgan de su proyecto: no cuentan como proyectos.
+  const folders = layout.projects.filter((pr) => !pr.isGroup);
   return {
     kind: tr('graph.kind.hub'), name: 'eco', color: p.accent,
     // Los proyectos orbitan eco, cada uno con su color.
     glyph: { type: 'hub' },
-    moons: layout.hierarchical && layout.projects.length > 0 ? layout.projects.map((pr) => projectColor(p, pr.key)) : [p.accent],
-    info: countParts(tr, o.bubbles, activeAll, layout.hierarchical ? layout.projects.length : undefined),
+    moons: layout.hierarchical && folders.length > 0 ? folders.map((pr) => projectNodeColor(p, pr)) : [p.accent],
+    info: countParts(tr, o.bubbles, activeAll, layout.hierarchical ? folders.length : undefined),
   };
 }

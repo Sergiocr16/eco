@@ -54,6 +54,9 @@ export type Bubble = {
   // el nodo en la vista de grafo. Vacío/sin valor → color por estado (legacy).
   // El formato viejo single `categoryId` se migra en useBubbles.loadStored.
   categoryIds?: string[];
+  // Grupo al que pertenece (hooks/useBubbleGroups.ts). Uno como máximo: junta
+  // a los agentes que trabajan sobre lo mismo y se conserva al archivar.
+  groupId?: string;
   // Dueño de la bubble (userId). Solo se setea para el grafo de equipo del
   // admin (bubbles de otros usuarios sintetizadas desde /admin/overview); en
   // el flujo normal las bubbles son del usuario logueado y va undefined.

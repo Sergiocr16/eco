@@ -30,11 +30,14 @@ function uid(): string | null {
 }
 
 // Colecciones por usuario (1 doc por usuario): la key es fija.
-const PER_USER = new Set(['prefs', 'categories']);
+const PER_USER = new Set(['prefs', 'categories', 'groups']);
 
 function locate(key: string, u: string): { col: string; id: string } | null {
   if (key === 'prefs') return { col: 'prefs', id: u };
   if (key === 'categories') return { col: 'categories', id: u };
+  // Los grupos viven en la colección `categories` con otro id: sus Rules son
+  // por dueño con id libre, así que no hace falta desplegar una regla nueva.
+  if (key === 'groups') return { col: 'categories', id: `groups_${u}` };
   if (key.startsWith('bubble:')) return { col: 'bubbles', id: key.slice('bubble:'.length) };
   if (key.startsWith('notes:')) return { col: 'notes', id: key.slice('notes:'.length) };
   if (key.startsWith('review:')) return { col: 'review', id: key.slice('review:'.length) };
@@ -94,9 +97,15 @@ export async function hydrateDocs(): Promise<Record<string, SyncDoc>> {
     }
     // Docs únicos por usuario (id == uid).
     for (const key of PER_USER) {
-      const d = await getDoc(doc(db, key, u));
-      const r = readStored(d.data(), key);
-      if (r) out[key] = r.doc;
+      const loc = locate(key, u)!;
+      // Cada uno por separado: leer un doc que todavía no existe da
+      // permission-denied (las Rules miran `resource.data.ownerId`) y no debe
+      // tirar abajo la carga de los demás.
+      try {
+        const d = await getDoc(doc(db, loc.col, loc.id));
+        const r = readStored(d.data(), key);
+        if (r) out[key] = r.doc;
+      } catch { /* sin doc todavía */ }
     }
   } catch { /* best-effort */ }
   for (const [k, v] of Object.entries(out)) lastSeen.set(k, v.updatedAt);
@@ -181,8 +190,27 @@ export function startUserDocListeners(u: string): () => void {
 
   unsubs.push(onColSnapshot('bubbles'), onColSnapshot('notes'), onColSnapshot('review'));
 
+  // `categories` y `groups` comparten colección y se escuchan con una consulta
+  // por dueño: un listener directo sobre un doc que aún no existe muere con
+  // permission-denied y nunca ve cuando otro dispositivo lo crea.
+  unsubs.push(onSnapshot(
+    query(collection(db, 'categories'), where('ownerId', '==', u)),
+    (snap) => {
+      snap.docChanges().forEach((ch) => {
+        if (ch.type === 'removed') return;
+        const data = ch.doc.data();
+        const key = ch.doc.id === u ? 'categories' : ch.doc.id === `groups_${u}` ? 'groups' : null;
+        if (!key || typeof data.updatedAt !== 'number') return;
+        ecoEmit('eco:doc_updated', { key, value: data.value, updatedAt: data.updatedAt });
+      });
+    },
+    () => { /* sin acceso/red: ignorar */ },
+  ));
+
   for (const key of PER_USER) {
-    unsubs.push(onSnapshot(doc(db, key, u), (d) => {
+    const loc = locate(key, u)!;
+    if (loc.col === 'categories') continue;
+    unsubs.push(onSnapshot(doc(db, loc.col, loc.id), (d) => {
       const data = d.data();
       if (!data || typeof data.updatedAt !== 'number') return;
       // Mismo motivo que arriba: el filtro vive en el consumidor.

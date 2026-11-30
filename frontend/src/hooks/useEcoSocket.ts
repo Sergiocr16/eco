@@ -38,6 +38,7 @@ export type ClientAction =
     focus: boolean;
     workspace?: string;
     baseBranch?: string;
+    groupId?: string;
   }
   | { kind: 'archive_bubble'; id: string }
   | { kind: 'delete_bubble'; id: string }
@@ -47,7 +48,11 @@ export type ClientAction =
   // aplican las ventanas de Electron: el navegador remoto no tiene webviews.
   | { kind: 'open_browser'; id: string; url?: string }
   | { kind: 'browser_tab'; id: string; op: 'new' | 'select' | 'close'; tabId: string; url?: string; isolated?: boolean }
-  | { kind: 'set_bubble_categories'; id: string; categoryIds: string[] };
+  | { kind: 'set_bubble_categories'; id: string; categoryIds: string[] }
+  | { kind: 'upsert_group'; group: { id: string; name: string } }
+  | { kind: 'delete_group'; groupId: string }
+  | { kind: 'archive_group'; groupId: string; archived: boolean }
+  | { kind: 'set_bubble_group'; id: string; groupId: string | null };
 
 export type SocketHandlers = {
   onPtyStatus?: (bubbleId: string, running: boolean) => void;

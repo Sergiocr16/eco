@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type JSX } from 'react';
-import { IconLeaf, IconRocket } from '@/design/icons';
+import { GROUP_ICON_PATHS, IconLeaf, IconRocket } from '@/design/icons';
 import { SAFE_BOTTOM, SAFE_TOP } from '@/lib/platform';
 import { GraphIcon, ICON_CHEVRON_LEFT, ICON_LAYERS } from './icons';
 import type { Satellite } from './model';
@@ -104,7 +104,7 @@ export function GraphLegend({ tr, items }: { tr: Tr; items: Array<{ id: string; 
   );
 }
 
-export type DetailGlyph = { type: 'hub' } | { type: 'project' } | { type: 'text'; text: string };
+export type DetailGlyph = { type: 'hub' } | { type: 'project' } | { type: 'group' } | { type: 'text'; text: string };
 
 export type Detail = {
   kind: string; name: string; info: string; color: string;
@@ -261,6 +261,7 @@ function DetailPlanet({ detail, small = false }: { detail: Detail; small?: boole
       <div className="eco-gplanet-body">
         {g.type === 'hub' && <span style={{ fontSize: 13, fontWeight: 300, color: 'var(--g-text)' }}>eco</span>}
         {g.type === 'project' && <GraphIcon size={20} stroke={1.6}>{ICON_LAYERS}</GraphIcon>}
+        {g.type === 'group' && <span style={{ display: 'flex', color: 'var(--group)' }}><GraphIcon size={20} stroke={1.6}>{GROUP_ICON_PATHS}</GraphIcon></span>}
         {g.type === 'text' && <span style={{ fontSize: g.text.length > 1 ? 14 : 16, fontWeight: 500 }}>{g.text}</span>}
       </div>
     </div>
