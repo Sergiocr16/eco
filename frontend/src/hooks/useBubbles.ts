@@ -154,6 +154,8 @@ function persist(bubbles: Bubble[], activeId: string | null) {
 
 export type UseBubblesResult = {
   bubbles: Bubble[];
+  // La primera carga del servidor terminó (bien o mal): la UI ya puede mostrarse.
+  hydrated: boolean;
   activeBubble: Bubble | null;
   activeBubbleId: string | null;
   createBubble: (opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string }) => Bubble;
@@ -183,6 +185,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
   // locales que el servidor no tenía — migración del localStorage).
   const syncedRef = useRef<Map<string, string>>(new Map());
   const hydratedRef = useRef(false);
+  const [hydrated, setHydrated] = useState(false);
   // Bubbles with a live PTY on this host, from pty_status (replayed on every WS
   // connect). Docs from Firestore never carry ptyOpen, so it is re-applied here.
   const ptyRunningRef = useRef<Set<string>>(new Set());
@@ -286,9 +289,18 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
     if (!userId) return;
     let cancelled = false;
     hydratedRef.current = false;
+    setHydrated(false);
     setBubbles([]); // descarta cualquier cache local antes de cargar del server
     (async () => {
-      const docs = await hydrateDocs();
+      let docs: Awaited<ReturnType<typeof hydrateDocs>>;
+      try {
+        docs = await hydrateDocs();
+      } catch (e) {
+        // hydratedRef queda en false: sin la foto del servidor no se sube nada.
+        console.warn('[eco] no se pudo cargar el estado del servidor:', e);
+        if (!cancelled) setHydrated(true);
+        return;
+      }
       if (cancelled) return;
       const serverBubbles = Object.entries(docs)
         .filter(([k]) => k.startsWith(BUBBLE_DOC_PREFIX))
@@ -300,6 +312,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
       syncedRef.current = seeded;
       setBubbles(serverBubbles); // REEMPLAZA — nunca mergea el localStorage
       hydratedRef.current = true;
+      setHydrated(true);
     })();
     return () => { cancelled = true; };
   }, [userId]);
@@ -569,6 +582,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
 
   return {
     bubbles,
+    hydrated,
     activeBubble,
     activeBubbleId,
     createBubble,
