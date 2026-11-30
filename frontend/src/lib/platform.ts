@@ -99,10 +99,14 @@ function isIOS(): boolean {
 // 72px: punto medio para el iPhone (barra de ~62pt → ~10px de colchón). Con
 // 80px sobraban 18pt de pantalla; con 64px la primera línea se veía borrosa.
 const IOS_FROST_REACH = '72px';
+// iPad: la barra mide ~24pt, así que el tope de 40px dejaba el shell a 64pt
+// del borde y se leía como una franja vacía. 14px (~38pt en total) alcanza
+// para sacar el encabezado de la parte densa del esmerilado.
+const IOS_FROST_CAP = /iPhone|iPod/i.test(typeof navigator === 'undefined' ? '' : navigator.userAgent) ? '40px' : '14px';
 const IOS_FROST_EXTRA = OWNS_FULL_SCREEN && isIOS()
   // --eco-frost vale 0 con el teléfono acostado (index.css): ahí iOS esconde
   // la barra de estado y el colchón eran 40px de un alto de ~400.
-  ? ` + clamp(0px, ${IOS_FROST_REACH} - env(safe-area-inset-top, 0px), 40px) * var(--eco-frost, 1)`
+  ? ` + clamp(0px, ${IOS_FROST_REACH} - env(safe-area-inset-top, 0px), ${IOS_FROST_CAP}) * var(--eco-frost, 1)`
   : '';
 // Bajo zoom CSS (web) los env() llegan en px visuales; lib/ui-zoom.ts publica
 // el factor en --eco-zoom para que el shell no reserve Z veces el inset.

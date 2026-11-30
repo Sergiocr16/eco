@@ -1,5 +1,6 @@
+import { hideSplash, showSplash } from './lib/splash';
 import { vw } from '@/lib/ui-zoom';
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { cssZoom } from './lib/ui-zoom';
 import { ThemeProvider, useTokens } from './design/theme';
 import { useClaudeThemeSync } from '@/hooks/useClaudeThemeSync';
@@ -101,8 +102,14 @@ function AuthGate() {
   // Electron para tirarla a otro monitor). Comparte sesión via localStorage,
   // así que el gate de auth es el mismo.
   const soloBubbleId = getSoloBubbleId();
-  if (auth.state.status === 'loading') {
-    return null; // splash en blanco mientras pinga /auth/status
+  const authLoading = auth.state.status === 'loading';
+  // Si lo que sigue es el shell, el logo lo retira Shell cuando ya cargó los datos.
+  const opensShell = !soloBubbleId && auth.state.status === 'authenticated' && auth.lockState === 'unlocked';
+  useEffect(() => {
+    if (!authLoading && !opensShell) hideSplash();
+  }, [authLoading, opensShell]);
+  if (authLoading) {
+    return null; // sigue a la vista la pantalla de arranque de index.html
   }
   // Ventana "solo bubble" de otro monitor: no pide PIN propio. Refleja el
   // bloqueo de la principal — muestra una pantalla de "bloqueado" y espera a
@@ -209,6 +216,17 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const workspacesHook = useWorkspaces();
   const defaultWs = workspacesHook.list.workspaces[0] ?? '';
   const bubbles = useBubbles(defaultWs, auth.state.userId);
+  // El logo tapa el shell hasta que llegan los agentes: sin esto el Dashboard se
+  // pinta vacío y se rearma a saltos. Tope de 8 s por si la carga no vuelve.
+  const [loadTimedOut, setLoadTimedOut] = useState(false);
+  useEffect(() => {
+    const h = window.setTimeout(() => setLoadTimedOut(true), 8000);
+    return () => window.clearTimeout(h);
+  }, []);
+  const dataReady = bubbles.hydrated || loadTimedOut;
+  useLayoutEffect(() => {
+    if (dataReady) hideSplash(); else showSplash();
+  }, [dataReady]);
   // Mantiene un store global del estado busy/idle del PTY de cada bubble
   // (para los indicadores visuales de la UI).
   usePtyBusyTracker();
@@ -675,7 +693,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
           SAFE_TOP suma la barra de estado en táctil — también en el iPad, que
           no es "phone" pero desde iPadOS 26 pone un blur sobre lo que quede
           debajo de la barra. Fuera de iOS resuelve a 0px. */}
-      <div data-sidebar-resizing={sidebarResizing ? '' : undefined} style={{
+      <div className="eco-fade-in" data-sidebar-resizing={sidebarResizing ? '' : undefined} style={{
         position: 'fixed',
         top: `calc(${topInset}px + ${SAFE_TOP})`,
         left: sideInsets.left, right: sideInsets.right,

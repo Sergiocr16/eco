@@ -43,7 +43,7 @@ export function LockScreen({ mode, username, onUnlock, onCreate, onSkip, onSignO
   };
 
   return (
-    <div className="eco-app" style={{
+    <div className="eco-app eco-fade-in" style={{
       position: 'fixed', inset: 0, zIndex: 1, background: 'var(--bg)', overflow: 'auto',
       display: 'flex', flexDirection: 'column', alignItems: 'center',
       padding: `calc(${getTopInset() + 24}px + ${SAFE_TOP}) 24px calc(24px + ${SAFE_BOTTOM})`,

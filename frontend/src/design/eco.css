@@ -85,6 +85,9 @@ html[data-theme="light"] { --brand: #b5532f; }
 /* Entrada del detalle de un agente: su contenedor pasa de display none a flex
    y la animación arranca sola en cada visita. */
 .eco-screen-in { animation: eco-page .3s var(--ease) both; }
+/* Entrada de una pantalla completa (login, bloqueo, shell). Solo opacidad: un
+   transform volvería al contenedor el bloque de sus hijos `position: fixed`. */
+.eco-fade-in { animation: eco-fade .32s var(--ease) both; }
 /* Página con navegación lateral en tarjeta (Settings, Changes). */
 .eco-split { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
 .eco-split__nav { flex: 1 1 200px; max-width: 260px; min-width: 0; }
