@@ -5,6 +5,7 @@ import { apiFetch } from '@/lib/api';
 import { hydrateDocs, saveDoc, deleteDoc, shouldApplyRemote } from '@/lib/user-sync';
 import { on as ecoOn } from '@/lib/eco-bus';
 import { getCategories, subscribeCategories } from '@/hooks/useCategories';
+import { getBubbleGroups, subscribeBubbleGroups } from '@/hooks/useBubbleGroups';
 
 const STORAGE_KEY = 'eco.bubbles.v1';
 const ACTIVE_KEY = 'eco.bubbles.active';
@@ -158,7 +159,7 @@ export type UseBubblesResult = {
   hydrated: boolean;
   activeBubble: Bubble | null;
   activeBubbleId: string | null;
-  createBubble: (opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string }) => Bubble;
+  createBubble: (opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string; groupId?: string }) => Bubble;
   removeBubble: (id: string) => void;
   archiveBubble: (id: string) => void;
   unarchiveBubble: (id: string) => void;
@@ -171,6 +172,8 @@ export type UseBubblesResult = {
   toggleBubbleCategory: (id: string, categoryId: string | undefined) => void;
   // Reemplaza el set completo de categorías (acciones del MCP server).
   setBubbleCategories: (id: string, categoryIds: string[]) => void;
+  // Mueve la burbuja a un grupo (`undefined` la saca del que tenga).
+  setBubbleGroup: (id: string, groupId: string | undefined) => void;
   setBubblePtyOpen: (id: string, open: boolean) => void;
 };
 
@@ -248,6 +251,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
   // (renombrar, crear) re-dispara el sync.
   const [categoriesTick, setCategoriesTick] = useState(0);
   useEffect(() => subscribeCategories(() => setCategoriesTick((n) => n + 1)), []);
+  useEffect(() => subscribeBubbleGroups(() => setCategoriesTick((n) => n + 1)), []);
   useEffect(() => {
     const summary = bubbles.map((b) => {
       const lastText = b.messages[b.messages.length - 1]?.text;
@@ -261,16 +265,18 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
         ...(lastText ? { lastMsgPreview: lastText.slice(0, 160) } : {}),
         ...(b.categoryIds && b.categoryIds.length > 0 ? { categoryIds: b.categoryIds } : {}),
         ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
+        ...(b.groupId ? { groupId: b.groupId } : {}),
       };
     });
     const categories = getCategories().map((c) => ({ id: c.id, name: c.name, color: c.color }));
+    const groups = getBubbleGroups().map((g) => ({ id: g.id, name: g.name, archived: !!g.archived }));
     const handle = setTimeout(() => {
       // Best-effort, pero un rechazo tiene que verse: un 400 silencioso dejó el
       // índice del MCP congelado durante días (cap de bubbles del backend).
       void apiFetch('/bubbles/sync', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ bubbles: summary, categories }),
+        body: JSON.stringify({ bubbles: summary, categories, groups }),
       }).then(async (r) => {
         if (r.ok) return;
         const body = await r.text().catch(() => '');
@@ -374,7 +380,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
     return () => { offUpdated(); offDeleted(); };
   }, [userId]);
 
-  const createBubble = useCallback((opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string }): Bubble => {
+  const createBubble = useCallback((opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string; groupId?: string }): Bubble => {
     const accent = nextAccent(bubbles);
     const workspace = opts?.workspace ?? defaultWorkspace;
     const baseBranch = opts?.baseBranch?.trim() || undefined;
@@ -405,6 +411,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
       createdAt: Date.now(),
       updatedAt: Date.now(),
       baseBranch,
+      ...(opts?.groupId ? { groupId: opts.groupId } : {}),
     };
     setBubbles((prev) => [...prev, bubble]);
     if (opts?.focus !== false) setActiveBubbleId(bubble.id);
@@ -578,6 +585,12 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
     ));
   }, []);
 
+  const setBubbleGroup = useCallback((id: string, groupId: string | undefined) => {
+    setBubbles((prev) => prev.map((b) => (b.id === id && b.groupId !== groupId
+      ? { ...b, groupId, updatedAt: Date.now() }
+      : b)));
+  }, []);
+
   const activeBubble = bubbles.find((b) => b.id === activeBubbleId) ?? null;
 
   return {
@@ -596,6 +609,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
     setBubbleWorkspace,
     toggleBubbleCategory,
     setBubbleCategories,
+    setBubbleGroup,
     setBubblePtyOpen,
   };
 }

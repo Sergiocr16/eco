@@ -25,7 +25,10 @@ export type BubbleSummary = {
   lastMsgPreview?: string;
   categoryIds?: string[];
   baseBranch?: string;
+  groupId?: string;
 };
+
+export type BubbleGroup = { id: string; name: string; archived?: boolean };
 
 export type Category = { id: string; name: string; color: string };
 
@@ -41,6 +44,7 @@ type Store = {
   // Categorías (id → nombre/color) que el frontend sincroniza junto a las
   // bubbles. Opcional para leer stores viejos sin migración.
   categoriesByUser?: Record<string, Category[]>;
+  groupsByUser?: Record<string, BubbleGroup[]>;
 };
 
 // Suscriptores a cada sync: los endpoints MCP que delegan un cambio a la UI
@@ -158,6 +162,56 @@ export function resolveCategory(userId: string, nameOrId: string): CategoryResol
   if (matches.length === 1) return { ok: true, category: matches[0]! };
   if (matches.length > 1) return { ok: false, code: 'category.ambiguous', available };
   return { ok: false, code: 'category.not_found', available };
+}
+
+// Se llama ANTES de setBubblesSnapshot en cada sync: ese es el que avisa a los
+// suscriptores, así ven grupos y bubbles del mismo sync.
+export function setGroupsSnapshot(userId: string, groups: BubbleGroup[]): void {
+  const s = store();
+  if (!s.groupsByUser) s.groupsByUser = {};
+  s.groupsByUser[userId] = groups;
+}
+
+export function getGroups(userId: string): BubbleGroup[] {
+  return store().groupsByUser?.[userId] ?? [];
+}
+
+export type GroupResolution =
+  | { ok: true; group: BubbleGroup }
+  | { ok: false; code: 'group.not_found' | 'group.ambiguous'; available: string[] };
+
+/** Resuelve un grupo por id exacto o por nombre; con nombres repetidos gana el que no está archivado. */
+export function resolveGroup(userId: string, nameOrId: string): GroupResolution {
+  const groups = getGroups(userId);
+  const available = groups.filter((g) => !g.archived).map((g) => g.name);
+  const byId = groups.find((g) => g.id === nameOrId);
+  if (byId) return { ok: true, group: byId };
+  const wanted = foldName(nameOrId);
+  const matches = groups.filter((g) => foldName(g.name) === wanted);
+  const live = matches.filter((g) => !g.archived);
+  const pick = live.length > 0 ? live : matches;
+  if (pick.length === 1) return { ok: true, group: pick[0]! };
+  if (pick.length > 1) return { ok: false, code: 'group.ambiguous', available };
+  return { ok: false, code: 'group.not_found', available };
+}
+
+/** Espera a que el snapshot del usuario cumpla `predicate` (chequea ya y en cada sync). */
+export function waitForSnapshot(userId: string, predicate: () => boolean, timeoutMs: number): Promise<boolean> {
+  if (predicate()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (ok: boolean) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      unsubscribe();
+      resolve(ok);
+    };
+    const unsubscribe = onSnapshotChange((uid) => {
+      if (uid === userId && predicate()) finish(true);
+    });
+    const timer = setTimeout(() => finish(false), timeoutMs);
+  });
 }
 
 export function onSnapshotChange(fn: SnapshotListener): () => void {

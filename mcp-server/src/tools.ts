@@ -17,6 +17,11 @@ import {
   focusBubble,
   setBubbleCategories,
   listCategories,
+  listGroups,
+  saveGroup,
+  deleteGroup,
+  archiveGroup,
+  setBubbleGroup,
   devServerAction,
   getBubbleDiff,
   readBubbleConversation,
@@ -60,9 +65,10 @@ function relMs(ts: number | null | undefined): string {
 function summaryLine(b: BubbleSummary): string {
   const state = b.archived ? 'archivada' : b.busy ? 'trabajando' : b.running ? 'quieta' : 'offline';
   const cats = b.categories && b.categories.length > 0 ? ` · cats: ${b.categories.join(', ')}` : '';
+  const group = b.group ? ` · grupo: ${b.group}` : '';
   const ws = b.workspace ? ` · ws: ${b.workspace}` : ' · (sin workspace)';
   const branch = b.baseBranch ? ` · base: ${b.baseBranch}` : '';
-  return `  • [${b.id}] ${b.title} — ${state}${cats}${ws}${branch}`;
+  return `  • [${b.id}] ${b.title} — ${state}${group}${cats}${ws}${branch}`;
 }
 
 function formatStatus(s: BubbleStatus, opts: { showOutput: boolean; showGit: boolean }): string {
@@ -71,6 +77,7 @@ function formatStatus(s: BubbleStatus, opts: { showOutput: boolean; showGit: boo
   out.push(`Estado: ${STATE_LABEL[s.state]} — ${s.reason}`);
   out.push(`Workspace: ${s.bubble.workspace ?? '(sin workspace)'}${s.bubble.worktree ? `\nWorktree: ${s.bubble.worktree}` : ''}`);
   if (s.bubble.categories.length > 0) out.push(`Categorías: ${s.bubble.categories.map((c) => c.name).join(', ')}`);
+  if (s.bubble.group) out.push(`Grupo: ${s.bubble.group.name}`);
   if (s.terminals.length > 0) {
     out.push('Terminales: ' + s.terminals.map((t) => `${t.ptyId} (${t.agent}${t.busy ? ', con output ahora' : `, quieto ${relMs(Date.now() - t.idleForMs) || 'recién'}`})`).join('; '));
   }
@@ -116,13 +123,16 @@ const CreateBubbleSchema = z.object({
     'Mensaje inicial que el agente de la nueva bubble procesará apenas se crea. Acepta varias líneas.',
   ),
   agent: AgentArg,
+  group: z.string().trim().min(1).max(80).optional().describe(
+    'Grupo (nombre o id) al que entra la bubble. Si no existe se crea. Usalo para juntar las bubbles de una misma tarea.',
+  ),
 });
 
 const createBubbleTool = defineTool(
   'create_bubble',
   'Crea una bubble (agente) nueva en Eco con su worktree git aislado. Opcionalmente acepta un ' +
   'initial_prompt que el agente procesa apenas arranca. Si no se pasa workspace, se autodetecta usando el cwd actual. ' +
-  'Devuelve el bubble_id para usar con el resto de las tools.',
+  'Con `group` la bubble entra a ese grupo (se crea si no existe). Devuelve el bubble_id para usar con el resto de las tools.',
   CreateBubbleSchema,
   async (args) => {
     const wsResolution = await resolveWorkspace(args.workspace);
@@ -146,6 +156,7 @@ const createBubbleTool = defineTool(
       baseBranch: args.base_branch,
       initialPrompt: args.initial_prompt,
       agent,
+      group: args.group,
     });
     const sourceNote = wsResolution.source === 'cwd_match'
       ? ' (workspace autodetectado desde cwd)'
@@ -158,6 +169,7 @@ const createBubbleTool = defineTool(
       `  id: ${r.bubbleId}\n` +
       `  workspace: ${r.workspace ?? '(sin workspace)'}${sourceNote}\n` +
       `  worktree: ${r.worktreePath ?? '(sin worktree)'}` +
+      (r.group ? `\n  grupo: ${r.group.name} (${r.group.id})` : '') +
       promptNote,
     );
   },
@@ -171,6 +183,7 @@ const listBubblesTool = defineTool(
     workspace: z.string().optional().describe('Filtrar por workspace: ruta completa, nombre de la carpeta o un fragmento (sin distinguir mayúsculas).'),
     include_archived: z.boolean().optional().describe('Incluir las bubbles archivadas (default false).'),
     category: z.string().optional().describe('Filtrar por nombre de categoría (sin distinguir mayúsculas).'),
+    group: z.string().optional().describe('Filtrar por grupo: nombre (sin distinguir mayúsculas) o id.'),
   }),
   async (args) => {
     const r = await listBubbles();
@@ -193,6 +206,10 @@ const listBubblesTool = defineTool(
     if (args.category) {
       const wanted = args.category.trim().toLowerCase();
       list = list.filter((b) => (b.categories ?? []).some((c) => c.toLowerCase() === wanted));
+    }
+    if (args.group) {
+      const wanted = args.group.trim().toLowerCase();
+      list = list.filter((b) => b.groupId === args.group || (b.group ?? '').toLowerCase() === wanted);
     }
     // Un sync rechazado congela el snapshot: avisar siempre, aunque haya lista.
     const warning = r.syncError ? `${r.syncError.hint}\n\n` : '';
@@ -387,6 +404,96 @@ const setBubbleCategoryTool = defineTool(
   },
 );
 
+const GroupRef = z.string().trim().min(1).max(80).describe('Nombre (sin distinguir mayúsculas/acentos) o id del grupo.');
+
+const listGroupsTool = defineTool(
+  'list_groups',
+  'Lista los grupos de bubbles de Eco (nombre, id, color, si está archivado) con las bubbles de cada uno.',
+  z.object({ include_archived: z.boolean().optional().describe('Incluir los grupos archivados (default false).') }),
+  async (args) => {
+    let groups = await listGroups();
+    if (!args.include_archived) groups = groups.filter((g) => !g.archived);
+    if (groups.length === 0) return textResult('No hay grupos. Creá uno con create_group o pasando `group` a create_bubble.');
+    return textResult(`Grupos (${groups.length}):\n` + groups.map((g) => {
+      const members = g.bubbles.length > 0
+        ? g.bubbles.map((b) => `\n      - [${b.id}] ${b.title}${b.archived ? ' (archivada)' : ''}`).join('')
+        : '\n      (sin bubbles)';
+      return `  • ${g.name}${g.archived ? ' (archivado)' : ''} — id ${g.id}${members}`;
+    }).join('\n'));
+  },
+);
+
+const createGroupTool = defineTool(
+  'create_group',
+  'Crea un grupo de bubbles con el nombre dado (p.ej. la tarea que revisan). Si ya existe uno sin archivar con ese nombre, lo devuelve. Requiere Eco abierto.',
+  z.object({ name: z.string().trim().min(1).max(80).describe('Nombre del grupo.') }),
+  async (args) => {
+    const r = await saveGroup({ name: args.name });
+    if (!r.created) return textResult(`El grupo "${r.group.name}" ya existía (id ${r.group.id}).`);
+    return textResult(r.confirmed
+      ? `Grupo "${r.group.name}" creado (id ${r.group.id}).`
+      : `Pedido de crear el grupo "${args.name}" enviado (id ${r.group.id}), pero la UI todavía no lo confirmó.`);
+  },
+);
+
+const updateGroupTool = defineTool(
+  'update_group',
+  'Renombra un grupo. Requiere Eco abierto.',
+  z.object({
+    group: GroupRef,
+    name: z.string().trim().min(1).max(80).describe('Nombre nuevo.'),
+  }),
+  async (args) => {
+    const r = await saveGroup({ group: args.group, name: args.name });
+    return textResult(r.confirmed
+      ? `Grupo actualizado: "${r.group.name}" (id ${r.group.id}).`
+      : 'Cambio enviado, pero la UI todavía no lo confirmó.');
+  },
+);
+
+const deleteGroupTool = defineTool(
+  'delete_group',
+  'Elimina un grupo. Sus bubbles NO se cierran ni se archivan: quedan sin grupo. Para cerrar todo junto usá archive_group. Requiere Eco abierto.',
+  z.object({ group: GroupRef }),
+  async (args) => {
+    const r = await deleteGroup(args.group);
+    return textResult(r.confirmed
+      ? `Grupo "${r.group.name}" eliminado; ${r.released} bubble(s) quedaron sin grupo.`
+      : `Pedido de eliminar el grupo "${r.group.name}" enviado, pero la UI todavía no lo confirmó.`);
+  },
+);
+
+const archiveGroupTool = defineTool(
+  'archive_group',
+  'Archiva un grupo con TODAS sus bubbles (se cierran sus terminales y dev servers; los worktrees quedan) y las mantiene juntas en el grupo. ' +
+  'Con restore: true lo desarchiva con todas sus bubbles. Requiere Eco abierto.',
+  z.object({ group: GroupRef, restore: z.boolean().optional().describe('true = desarchivar el grupo y sus bubbles.') }),
+  async (args) => {
+    const r = await archiveGroup(args.group, !args.restore);
+    const verb = args.restore ? 'restaurado' : 'archivado';
+    return textResult(r.confirmed
+      ? `Grupo "${r.group.name}" ${verb} con ${r.bubbles} bubble(s).`
+      : `Pedido enviado para "${r.group.name}" (${r.bubbles} bubble(s)), pero la UI todavía no confirmó todo; revisá con list_groups.`);
+  },
+);
+
+const setBubbleGroupTool = defineTool(
+  'set_bubble_group',
+  'Mete una bubble en un grupo (una bubble tiene un solo grupo; si el grupo no existe se crea) o la saca del que tenga con group: null. Requiere Eco abierto.',
+  z.object({
+    bubble_id: BubbleId,
+    group: z.string().trim().min(1).max(80).nullable().describe('Nombre o id del grupo; null para dejarla sin grupo.'),
+  }),
+  async (args) => {
+    const r = await setBubbleGroup(args.bubble_id, args.group);
+    const now = r.group ? `"${r.group.name}"${r.created ? ' (grupo creado)' : ''}` : '(sin grupo)';
+    if (r.unchanged) return textResult(`Sin cambios: la bubble ya estaba en ${now}.`);
+    return textResult(r.confirmed
+      ? `Grupo de la bubble ${args.bubble_id}: ${now} (confirmado por la UI).`
+      : `Cambio de grupo enviado (${now}), pero la UI todavía no lo confirmó.`);
+  },
+);
+
 const listCategoriesTool = defineTool(
   'list_categories',
   'Lista las categorías definidas en Eco (nombre, id, color) para usar con set_bubble_category o filtrar list_bubbles.',
@@ -499,6 +606,12 @@ export const TOOLS: ToolDef[] = [
   focusBubbleTool,
   setBubbleCategoryTool,
   listCategoriesTool,
+  listGroupsTool,
+  createGroupTool,
+  updateGroupTool,
+  deleteGroupTool,
+  archiveGroupTool,
+  setBubbleGroupTool,
   devServerTool,
   getBubbleDiffTool,
   ...BROWSER_TOOLS,

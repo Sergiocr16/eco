@@ -84,6 +84,8 @@ export function friendlyError(e: unknown): string {
         return 'La bubble no tiene workspace, así que no tiene dev server ni git.';
       case 'category.not_found':
       case 'category.ambiguous':
+      case 'group.not_found':
+      case 'group.ambiguous':
         return e.message;
       case 'browser.unavailable':
         return 'El navegador de Eco solo se controla con la app de escritorio (Eco.app) abierta: el modo web no tiene webviews.';

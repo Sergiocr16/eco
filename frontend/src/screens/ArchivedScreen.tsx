@@ -1,8 +1,9 @@
 import { useMemo, useState } from 'react';
 import { useT } from '@/hooks/useI18n';
-import { IconArchive, IconRotateCcw, IconSearch, IconTrash, IconX } from '@/design/icons';
+import { IconArchive, IconGroup, IconRotateCcw, IconSearch, IconTrash, IconX } from '@/design/icons';
 import { Btn, Card, IconBtn, IconTile, PageHeader, bubbleLetter } from '@/design/primitives';
 import type { Bubble } from '@/lib/types';
+import { groupOps, useBubbleGroups, type BubbleGroup } from '@/hooks/useBubbleGroups';
 
 type Props = {
   bubbles: Bubble[];
@@ -28,6 +29,22 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
     );
   }, [bubbles, query]);
 
+  const { groups } = useBubbleGroups();
+  const grouped = groups
+    .map((group): { group: BubbleGroup; items: Bubble[] } => ({ group, items: list.filter((b) => b.groupId === group.id) }))
+    .filter((g) => g.items.length > 0);
+  const inGroup = new Set(grouped.flatMap((g) => g.items.map((b) => b.id)));
+  const loose = list.filter((b) => !inGroup.has(b.id));
+  const renderRow = (b: Bubble) => (
+    <ArchivedRow
+      key={b.id}
+      bubble={b}
+      onUnarchive={() => onUnarchive(b.id)}
+      onOpen={() => onOpen(b.id)}
+      onDelete={() => setConfirmDelete(b)}
+    />
+  );
+
   return (
     <div className="eco-page eco-page--scroll">
       <PageHeader
@@ -47,19 +64,34 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
         ) : undefined}
       />
 
-      <Card variant="list">
-        {list.length === 0 ? (
-          <EmptyState/>
-        ) : list.map((b) => (
-          <ArchivedRow
-            key={b.id}
-            bubble={b}
-            onUnarchive={() => onUnarchive(b.id)}
-            onOpen={() => onOpen(b.id)}
-            onDelete={() => setConfirmDelete(b)}
-          />
-        ))}
-      </Card>
+      {/* Los agentes de un grupo siguen juntos al archivarse: una tarjeta por grupo. */}
+      {grouped.map(({ group, items }) => (
+        <Card key={group.id} variant="list">
+          <div className="eco-row" style={{ minHeight: 0 }}>
+            <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
+              <IconGroup size={13} strokeWidth={2.2} style={{ flex: 'none' }}/>
+              <span className="eco-row__title eco-truncate">{group.name}</span>
+              <span className="eco-sub">
+                {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
+                {group.archived ? ` · ${tr('group.archived_badge')}` : ''}
+              </span>
+            </div>
+            <div className="eco-row__end">
+              <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('group.restore_tooltip')}
+                onClick={() => groupOps().restore(group.id)}>
+                {tr('group.restore')}
+              </Btn>
+            </div>
+          </div>
+          {items.map(renderRow)}
+        </Card>
+      ))}
+
+      {(loose.length > 0 || grouped.length === 0) && (
+        <Card variant="list">
+          {loose.length === 0 ? <EmptyState/> : loose.map(renderRow)}
+        </Card>
+      )}
 
       {confirmDelete && (
         <ConfirmDeleteDialog

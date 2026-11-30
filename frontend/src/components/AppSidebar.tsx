@@ -3,6 +3,7 @@ import { EcoGlyph } from '@/design/EcoMark';
 import {
   IconOverview, IconFolderOpen, IconFileDiff, IconArchive, IconSettings, IconShield,
   IconSearch, IconX, IconMenu, IconChevR, IconChevD, IconChevU, IconEllipsis, type IconProps,
+  IconGroup,
 } from '@/design/icons';
 import { cx } from '@/design/primitives';
 import { useT } from '@/hooks/useI18n';
@@ -12,6 +13,8 @@ import { getCategoryById, useCategories } from '@/hooks/useCategories';
 import type { Bubble } from '@/lib/types';
 import { SAFE_BOTTOM } from '@/lib/platform';
 import { groupByWorkspace, NO_WORKSPACE, useAgentOrder, useAgentReorder, useGroupOrder } from '@/hooks/useAgentGroups';
+import { useBubbleGroups } from '@/hooks/useBubbleGroups';
+import { GroupOptionsMenu } from './GroupUi';
 import { FocusButton } from './FocusButton';
 import { AccountMenu } from './AccountMenu';
 import { AgentOptionsMenu } from './AgentOptionsMenu';
@@ -213,7 +216,9 @@ function FullSidebar({
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<string[]>(loadClosed);
   const [menu, setMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
+  const [groupMenu, setGroupMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const { groups: bubbleGroups } = useBubbleGroups();
 
   // El modo focus del inicio también filtra la lista del menú.
   const { activeFocus, applyFocus } = useDashboardFocus();
@@ -227,7 +232,7 @@ function FullSidebar({
     return all
       .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
       .filter((g) => g.agents.length > 0);
-  }, [live, query, categories, groupOrder, agentOrder]);
+  }, [live, query, categories, groupOrder, agentOrder, bubbleGroups]);
   // Con el buscador activo la lista está recortada: ahí no se reordena.
   const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
 
@@ -290,26 +295,7 @@ function FullSidebar({
           </div>
         )}
         {groups.map((g) => {
-          const open = query.trim() ? true : !closed.includes(g.key);
-          const label = g.name || tr('nav.agents.no_workspace');
-          return (
-            <div key={g.key} style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 1, paddingTop: 14 }}>
-              <div className="eco-sidebar__grouprow">
-                <button type="button" className="eco-sidebar__group" onClick={() => toggleGroup(g.key)}
-                  aria-expanded={open} title={g.key || label}>
-                  <span className="eco-truncate">{label}</span>
-                  {open ? <IconChevD size={13}/> : <IconChevR size={13}/>}
-                </button>
-                {g.key !== NO_WORKSPACE && !query.trim() && (
-                  <span className="eco-sidebar__move">
-                    <button type="button" className="eco-iconbtn eco-iconbtn--xs" onClick={() => moveGroup(g.key, -1)}
-                      title={tr('nav.group.move_up')} aria-label={tr('nav.group.move_up')}><IconChevU size={13}/></button>
-                    <button type="button" className="eco-iconbtn eco-iconbtn--xs" onClick={() => moveGroup(g.key, 1)}
-                      title={tr('nav.group.move_down')} aria-label={tr('nav.group.move_down')}><IconChevD size={13}/></button>
-                  </span>
-                )}
-              </div>
-              {open && g.agents.map((b) => (
+          const renderRow = (b: (typeof g.agents)[number]) => (
                 <AgentRow
                   key={b.id}
                   bubble={b}
@@ -326,7 +312,54 @@ function FullSidebar({
                     if (title && title !== b.title) onRenameAgent(b.id, title);
                   }}
                 />
-              ))}
+          );
+          const open = query.trim() ? true : !closed.includes(g.key);
+          const label = g.name || tr('nav.agents.no_workspace');
+          return (
+            <div key={g.key}
+              style={{ flex: 'none', display: 'flex', flexDirection: 'column', gap: 1, paddingTop: 14 }}>
+              <div className="eco-sidebar__grouprow">
+                <button type="button" className="eco-sidebar__group" onClick={() => toggleGroup(g.key)}
+                  aria-expanded={open} title={g.key || label}>
+                  <span className="eco-truncate">{label}</span>
+                  {open ? <IconChevD size={13}/> : <IconChevR size={13}/>}
+                </button>
+                {g.key !== NO_WORKSPACE && !query.trim() && (
+                  <span className="eco-sidebar__move">
+                    <button type="button" className="eco-iconbtn eco-iconbtn--xs" onClick={() => moveGroup(g.key, -1)}
+                      title={tr('nav.group.move_up')} aria-label={tr('nav.group.move_up')}><IconChevU size={13}/></button>
+                    <button type="button" className="eco-iconbtn eco-iconbtn--xs" onClick={() => moveGroup(g.key, 1)}
+                      title={tr('nav.group.move_down')} aria-label={tr('nav.group.move_down')}><IconChevD size={13}/></button>
+                  </span>
+                )}
+              </div>
+              {open && g.subgroups.map((sg) => {
+                const sgKey = `${g.key}#${sg.group.id}`;
+                const sgOpen = query.trim() ? true : !closed.includes(sgKey);
+                return (
+                  <div key={sg.group.id} className="eco-groupsec">
+                    <div className="eco-sidebar__grouprow">
+                      <button type="button" className="eco-sidebar__group" onClick={() => toggleGroup(sgKey)}
+                        aria-expanded={sgOpen} title={sg.group.name}>
+                        <IconGroup size={13} strokeWidth={2.2} style={{ flex: 'none' }}/>
+                        <span className="eco-truncate">{sg.group.name}</span>
+                        <span className="eco-mono eco-muted" style={{ fontSize: 11 }}>{sg.agents.length}</span>
+                        {sgOpen ? <IconChevD size={13}/> : <IconChevR size={13}/>}
+                      </button>
+                      <span className="eco-sidebar__move">
+                        <button type="button" className="eco-iconbtn eco-iconbtn--xs"
+                          title={tr('group.options')} aria-label={tr('group.options')} aria-haspopup="menu"
+                          onClick={(e) => {
+                            const anchor = e.currentTarget;
+                            setGroupMenu((m) => (m?.id === sg.group.id ? null : { id: sg.group.id, anchor }));
+                          }}><IconEllipsis size={15}/></button>
+                      </span>
+                    </div>
+                    {sgOpen && sg.agents.map(renderRow)}
+                  </div>
+                );
+              })}
+              {open && g.loose.map(renderRow)}
             </div>
           );
         })}
@@ -345,6 +378,16 @@ function FullSidebar({
           onRemove={() => onRemoveAgent(menuBubble.id)}
           categoryIds={menuBubble.categoryIds}
           onToggleCategory={(catId) => onToggleCategory(menuBubble.id, catId)}
+          bubbleId={menuBubble.id}
+          groupId={menuBubble.groupId}
+        />
+      )}
+      {groupMenu && bubbleGroups.some((x) => x.id === groupMenu.id) && (
+        <GroupOptionsMenu
+          anchor={groupMenu.anchor}
+          group={bubbleGroups.find((x) => x.id === groupMenu.id)!}
+          count={live.filter((b) => b.groupId === groupMenu.id).length}
+          onClose={() => setGroupMenu(null)}
         />
       )}
     </aside>
@@ -449,6 +492,7 @@ function MiniSidebar({
   const [agentOrder] = useAgentOrder();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ left: number; top: number } | null>(null);
+  const { groups: bubbleGroups } = useBubbleGroups();
   const searchBtnRef = useRef<HTMLButtonElement>(null);
   const searchBoxRef = useRef<HTMLDivElement>(null);
   const { activeFocus, applyFocus } = useDashboardFocus();
@@ -461,7 +505,7 @@ function MiniSidebar({
       .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
       .filter((g) => g.agents.length > 0);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubbles, categories, groupOrder, agentOrder, query, focusKey]);
+  }, [bubbles, categories, groupOrder, agentOrder, query, focusKey, bubbleGroups]);
   const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
 
   const closeSearch = () => { setSearch(null); setQuery(''); };
@@ -540,7 +584,16 @@ function MiniSidebar({
         {showTiles && groups.map((g) => (
           <div key={g.key} className="eco-tilegroup" title={g.key || tr('nav.agents.no_workspace')}>
             <div className="eco-tilegroup__label">{(g.name || '—').replace(/^aditum-/, '')}</div>
-            {g.agents.map((b) => (
+            {g.subgroups.map((sg) => (
+              <div key={sg.group.id} className="eco-tilesub" title={sg.group.name}>
+                <IconGroup size={11} strokeWidth={2.4}/>
+                {sg.agents.map((b) => (
+                  <AgentTile key={b.id} bubble={b} active={b.id === activeBubbleId} busy={busyIds.has(b.id)}
+                    onClick={() => onOpenAgent(b.id)} drag={reorder.dragProps(b.id)} dropMark={reorder.markOf(b.id)}/>
+                ))}
+              </div>
+            ))}
+            {g.loose.map((b) => (
               <AgentTile key={b.id} bubble={b} active={b.id === activeBubbleId} busy={busyIds.has(b.id)}
                 onClick={() => onOpenAgent(b.id)} drag={reorder.dragProps(b.id)} dropMark={reorder.markOf(b.id)}/>
             ))}

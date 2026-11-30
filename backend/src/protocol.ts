@@ -15,6 +15,7 @@ export type ClientAction =
     focus: boolean;
     workspace?: string;
     baseBranch?: string;
+    groupId?: string;
   }
   | { kind: 'archive_bubble'; id: string }
   | { kind: 'delete_bubble'; id: string }
@@ -23,7 +24,12 @@ export type ClientAction =
   // Muestra el navegador de la bubble (tools browser_* del MCP) y navega a `url`.
   | { kind: 'open_browser'; id: string; url?: string }
   | { kind: 'browser_tab'; id: string; op: 'new' | 'select' | 'close'; tabId: string; url?: string; isolated?: boolean }
-  | { kind: 'set_bubble_categories'; id: string; categoryIds: string[] };
+  | { kind: 'set_bubble_categories'; id: string; categoryIds: string[] }
+  // Grupos de agentes (tools *_group del MCP). `upsert_group` crea o edita.
+  | { kind: 'upsert_group'; group: { id: string; name: string } }
+  | { kind: 'delete_group'; groupId: string }
+  | { kind: 'archive_group'; groupId: string; archived: boolean }
+  | { kind: 'set_bubble_group'; id: string; groupId: string | null };
 
 export type ServerMessage =
   | { type: 'client_action'; action: ClientAction }

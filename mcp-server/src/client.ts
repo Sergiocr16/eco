@@ -165,6 +165,7 @@ export type CreateBubbleInput = {
   baseBranch?: string;
   initialPrompt?: string;
   agent?: AgentCli;
+  group?: string;
 };
 
 export type CreateBubbleResult = {
@@ -172,6 +173,7 @@ export type CreateBubbleResult = {
   bubbleId: string;
   workspace: string | null;
   worktreePath: string | null;
+  group?: { id: string; name: string } | null;
 };
 
 export type SendToBubbleResult = {
@@ -200,6 +202,8 @@ export type BubbleSummary = {
   categoryIds?: string[];
   categories?: string[];
   baseBranch?: string;
+  groupId?: string;
+  group?: string;
   running?: boolean;
   busy?: boolean;
 };
@@ -219,6 +223,7 @@ export type BubbleStatus = {
     archived: boolean;
     updatedAt: number;
     categories: Category[];
+    group?: { id: string; name: string } | null;
   };
   state: BubbleState;
   reason: string;
@@ -277,7 +282,9 @@ export async function createBubble(input: CreateBubbleInput): Promise<CreateBubb
   if (input.baseBranch) body.baseBranch = input.baseBranch;
   if (input.initialPrompt) body.initialPrompt = input.initialPrompt;
   if (input.agent) body.agent = input.agent;
-  return (await call('/bubble/create', { method: 'POST', body })) as CreateBubbleResult;
+  if (input.group) body.group = input.group;
+  // Con `group` nuevo el backend espera a que la UI cree el grupo.
+  return (await call('/bubble/create', { method: 'POST', body, timeoutMs: 20_000 })) as CreateBubbleResult;
 }
 
 // El backend espera el cold start del CLI (hasta 15 s) antes de responder.
@@ -408,4 +415,35 @@ export async function browserAction<T = Record<string, unknown>>(
   if (tabId) body.tabId = tabId;
   const timeoutMs = BROWSER_SLOW_OPS.has(op) ? 170_000 : 70_000;
   return (await call('/bubble/browser', { method: 'POST', body, timeoutMs })) as T;
+}
+
+// ─── Grupos ─────────────────────────────────────────────────────────────────
+
+export type Group = { id: string; name: string; archived?: boolean };
+export type GroupWithBubbles = Group & { bubbles: Array<{ id: string; title: string; archived: boolean }> };
+
+export async function listGroups(): Promise<GroupWithBubbles[]> {
+  const r = (await call('/groups')) as { groups: GroupWithBubbles[] };
+  return r.groups ?? [];
+}
+
+export type GroupSaveResult = { ok: true; group: Group; created: boolean; confirmed: boolean; unchanged?: boolean };
+
+export async function saveGroup(input: { group?: string; name?: string }): Promise<GroupSaveResult> {
+  return (await call('/group/save', { method: 'POST', body: input, timeoutMs: 15_000 })) as GroupSaveResult;
+}
+
+export async function deleteGroup(group: string): Promise<{ ok: true; group: Group; released: number; confirmed: boolean }> {
+  return (await call('/group/delete', { method: 'POST', body: { group }, timeoutMs: 15_000 })) as { ok: true; group: Group; released: number; confirmed: boolean };
+}
+
+export async function archiveGroup(group: string, archived: boolean): Promise<{ ok: true; group: Group; bubbles: number; confirmed: boolean }> {
+  return (await call('/group/archive', { method: 'POST', body: { group, archived }, timeoutMs: 25_000 })) as { ok: true; group: Group; bubbles: number; confirmed: boolean };
+}
+
+export async function setBubbleGroup(
+  bubbleId: string,
+  group: string | null,
+): Promise<{ ok: true; group: Group | null; created: boolean; confirmed: boolean; unchanged?: boolean }> {
+  return (await call('/bubble/group', { method: 'POST', body: { bubbleId, group }, timeoutMs: 25_000 })) as { ok: true; group: Group | null; created: boolean; confirmed: boolean; unchanged?: boolean };
 }

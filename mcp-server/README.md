@@ -61,6 +61,12 @@ Eco, así que requieren la app abierta.
   `permanent: true` elimina del todo.
 - **`rename_bubble`** `{ bubble_id, title }`.
 - **`focus_bubble`** `{ bubble_id }` — Abre la bubble en la ventana de Eco.
+- **`list_groups`** `{ include_archived? }`, **`create_group`** `{ name }`,
+  **`update_group`** `{ group, name }`, **`delete_group`** `{ group }`,
+  **`archive_group`** `{ group, restore? }`, **`set_bubble_group`** `{ bubble_id, group | null }` —
+  grupos de bubbles que trabajan sobre lo mismo. `group` es nombre o id; `create_bubble { group }`
+  y `set_bubble_group` crean el grupo si no existe. `delete_group` solo disuelve el grupo;
+  `archive_group` archiva el grupo con todas sus bubbles.
 - **`set_bubble_category`** `{ bubble_id, category?, mode?='set'|'add'|'remove'|'clear' }` —
   Por nombre (sin distinguir mayúsculas/acentos) o id. Si no existe, falla
   listando las disponibles; las categorías se crean desde la UI.

@@ -231,6 +231,18 @@ export const IconSplitV = (p: IconProps) => (
   <Base {...p}><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></Base>
 );
 
+/** Trazos del ícono de grupo (cuatro rombos): los comparte el grafo. */
+export const GROUP_ICON_PATHS = (
+  <>
+    <path d="M12 2.4l3.3 3.3-3.3 3.3-3.3-3.3z"/>
+    <path d="M5.7 8.7L9 12l-3.3 3.3L2.4 12z"/>
+    <path d="M18.3 8.7l3.3 3.3-3.3 3.3L15 12z"/>
+    <path d="M12 15l3.3 3.3-3.3 3.3-3.3-3.3z"/>
+  </>
+);
+// El ícono de grupo lleva siempre el mismo color (los grupos no tienen color propio).
+export const IconGroup = (p: IconProps) => <Base {...p} style={{ color: 'var(--group)', ...p.style }}>{GROUP_ICON_PATHS}</Base>;
+
 // Íconos de lucide-react con la misma firma que los de arriba.
 import {
   LayoutDashboard, FileDiff, Menu, Leaf, Pin, Smartphone, ChevronLeft, ChevronUp, PanelLeft, Ellipsis, Home, LayoutGrid, Kanban, Network,

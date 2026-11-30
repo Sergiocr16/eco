@@ -4,6 +4,8 @@ import { IconEdit, IconTrash, IconCheck, IconX } from '@/design/icons';
 import { useT } from '@/hooks/useI18n';
 import { useCategories } from '@/hooks/useCategories';
 import { cssZoom } from '@/lib/ui-zoom';
+import { groupOps } from '@/hooks/useBubbleGroups';
+import { GroupMenuSection } from './GroupUi';
 
 /** Menú flotante anclado a un elemento. Se cierra con clic afuera o Escape. */
 export function PopoverMenu({ anchor, onClose, children, align = 'end', minWidth = 200 }: {
@@ -57,13 +59,16 @@ export function PopoverMenu({ anchor, onClose, children, align = 'end', minWidth
 }
 
 /** Acciones de un agente: renombrar, categorías y cerrar. */
-export function AgentOptionsMenu({ anchor, onClose, onRename, onRemove, categoryIds, onToggleCategory }: {
+export function AgentOptionsMenu({ anchor, onClose, onRename, onRemove, categoryIds, onToggleCategory, bubbleId, groupId }: {
   anchor: HTMLElement | null;
   onClose: () => void;
   onRename: () => void;
   onRemove: () => void;
   categoryIds?: string[];
   onToggleCategory: (categoryId: string | undefined) => void;
+  /** Con `bubbleId` el menú ofrece también el grupo del agente. */
+  bubbleId?: string;
+  groupId?: string;
 }) {
   const tr = useT();
   const { categories } = useCategories();
@@ -92,6 +97,12 @@ export function AgentOptionsMenu({ anchor, onClose, onRename, onRemove, category
               <IconX size={15}/> <span className="eco-muted">{tr('dash.category.none')}</span>
             </button>
           )}
+        </>
+      )}
+      {bubbleId && (
+        <>
+          <div className="eco-menu__sep"/>
+          <GroupMenuSection groupId={groupId} onSelect={(id) => groupOps().assign(bubbleId, id)}/>
         </>
       )}
       <div className="eco-menu__sep"/>

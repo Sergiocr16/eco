@@ -17,6 +17,9 @@ export type GraphPalette = {
   gridDot: string;
   edgeHub: string;
   edgeProject: string;
+  /** Ícono de un grupo y la línea que lo une a su proyecto; el resto del nodo queda neutro. */
+  group: string;
+  edgeGroup: string;
   accent: string;
   hubBreathFrom: string;
   hubBreathTo: string;
@@ -36,6 +39,8 @@ const DARK: GraphPalette = {
   gridDot: 'rgba(255,255,255,.045)',
   edgeHub: '#8E5643',
   edgeProject: '#615B55',
+  group: '#E8B48A',
+  edgeGroup: '#9C7656',
   accent: '#E8795A',
   hubBreathFrom: '#7A3E2E',
   hubBreathTo: '#E8795A',
@@ -56,6 +61,8 @@ const LIGHT: GraphPalette = {
   gridDot: 'rgba(0,0,0,.07)',
   edgeHub: '#DE9F87',
   edgeProject: '#B9B1A5',
+  group: '#A35F2B',
+  edgeGroup: '#DDB894',
   accent: '#E8795A',
   hubBreathFrom: '#F0BEAC',
   hubBreathTo: '#D9623F',
@@ -75,6 +82,11 @@ function hashString(s: string): number {
 /** Color estable por proyecto: el mismo id cae siempre en el mismo tono. */
 export function projectColor(p: GraphPalette, key: string): string {
   return p.projects[hashString(key) % p.projects.length]!;
+}
+
+/** Color de un nodo de proyecto: neutro si es un grupo de agentes (no llevan color), si no el de la carpeta. */
+export function projectNodeColor(p: GraphPalette, pr: { key: string; isGroup?: boolean }): string {
+  return pr.isGroup ? p.textSecondary : projectColor(p, pr.key);
 }
 
 // Estados de trabajo en curso: su punto parpadea. El color es siempre el de la categoría.

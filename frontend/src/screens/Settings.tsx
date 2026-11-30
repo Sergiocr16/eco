@@ -8,6 +8,7 @@ import {
   IconSettings, IconKey, IconFolder, IconFolderOpen, IconShield, IconLayers,
   IconInfo, IconCheck, IconCpu, IconTerminal, IconGlobe, IconAlert,
   IconCommand, IconBolt, IconLock, IconTrash, IconPlus, IconMinus, IconX, IconBranch, IconGithub, IconSearch, IconFile, IconExt, IconEdit, IconChevR, type IconProps,
+  IconGroup,
 } from '@/design/icons';
 import { EcoMark } from '@/design/EcoMark';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
@@ -24,6 +25,7 @@ import { useMcpConfig } from '@/hooks/useMcpConfig';
 import { useTailnet } from '@/hooks/useTailnet';
 import { useNoSleep } from '@/hooks/useNoSleep';
 import { useCategories, CATEGORY_PALETTE } from '@/hooks/useCategories';
+import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useWorkspaceConfig, saveWorkspaceConfig } from '@/lib/workspace-config';
 import { useIsAdmin } from '@/lib/auth-role';
 import { useI18n, useT } from '@/hooks/useI18n';
@@ -1433,6 +1435,12 @@ function SectionAppearance() {
         <div className="eco-sub">{tr('settings.categories.desc')}</div>
         <CategoryManager/>
       </Card>
+
+      <Card variant="stack">
+        <div className="eco-eyebrow">{tr('settings.groups.label')}</div>
+        <div className="eco-sub">{tr('settings.groups.desc')}</div>
+        <GroupManager/>
+      </Card>
     </>
   );
 }
@@ -1486,11 +1494,58 @@ function CategoryManager() {
   );
 }
 
+// Grupos de agentes sin archivar: mismo editor que las categorías. Borrar uno
+// solo lo disuelve (los agentes quedan sueltos); archivarlo se hace desde su
+// sección en el menú lateral o el inicio.
+function GroupManager() {
+  const tr = useT();
+  const { active, add, update } = useBubbleGroups();
+  const [draftName, setDraftName] = useState('');
+  const submit = () => {
+    if (!draftName.trim()) return;
+    add(draftName.trim());
+    setDraftName('');
+  };
+  return (
+    <>
+      <div className="eco-inputbar eco-inputbar--action">
+        <IconGroup size={14} strokeWidth={2.2} style={{ flex: 'none', opacity: .6 }}/>
+        <input
+          className="eco-input-bare"
+          value={draftName}
+          onChange={(e) => setDraftName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') submit(); }}
+          placeholder={tr('settings.groups.new_placeholder')}
+        />
+        <Btn kind="primary" className="eco-btn--sm" disabled={!draftName.trim()} onClick={submit}>
+          {tr('common.add')}
+        </Btn>
+      </div>
+      {active.length === 0 ? (
+        <div className="eco-empty">{tr('settings.groups.empty')}</div>
+      ) : (
+        <div style={{
+          display: 'grid', gap: 6,
+          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 230px), 1fr))',
+        }}>
+          {active.map((g) => (
+            <CategoryCard key={g.id} group name={g.name} color=""
+              removeTitle={tr('settings.groups.delete_tooltip')}
+              onName={(name) => update(g.id, { name })}
+              onColor={() => {}}
+              onRemove={() => groupOps().dissolve(g.id)}/>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 // Celda de una categoría: el punto de color es el selector — clic → popover
 // con la paleta y un color personalizado (color picker nativo). El nombre se
 // edita al lado.
-function CategoryCard({ name, color, onName, onColor, onRemove }: {
-  name: string; color: string;
+function CategoryCard({ name, color, onName, onColor, onRemove, removeTitle, group }: {
+  name: string; color: string; removeTitle?: string; group?: boolean;
   onName: (name: string) => void; onColor: (color: string) => void; onRemove: () => void;
 }) {
   const tr = useT();
@@ -1512,6 +1567,9 @@ function CategoryCard({ name, color, onName, onColor, onRemove }: {
     <div ref={rootRef} className="eco-hstack eco-raised" style={{
       position: 'relative', gap: 4, minHeight: 40, padding: '0 6px 0 6px', minWidth: 0, ...BOX_FIELD,
     }}>
+      {group ? (
+        <IconGroup size={14} strokeWidth={2.2} style={{ flex: 'none', margin: '0 6px' }}/>
+      ) : (
       <button
         type="button"
         className={cx('eco-iconbtn eco-iconbtn--xs', open && 'is-on')}
@@ -1520,6 +1578,7 @@ function CategoryCard({ name, color, onName, onColor, onRemove }: {
         aria-label={tr('settings.categories.pick_color')}>
         <span className="eco-dot eco-dot--lg" style={{ background: color, width: 10, height: 10 }}/>
       </button>
+      )}
       <input
         className="eco-input-bare"
         value={name}
@@ -1527,7 +1586,7 @@ function CategoryCard({ name, color, onName, onColor, onRemove }: {
         placeholder={tr('settings.categories.name_placeholder')}
       />
       <IconBtn icon={IconTrash} size={28} className="eco-iconbtn--danger"
-        title={tr('settings.categories.delete_tooltip')} onClick={onRemove}/>
+        title={removeTitle ?? tr('settings.categories.delete_tooltip')} onClick={onRemove}/>
 
       {open && (
         <div role="dialog" aria-label={tr('settings.categories.pick_color')} className="eco-menu" style={{

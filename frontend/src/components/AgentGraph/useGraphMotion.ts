@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { mixHex } from './palette';
-import { AGENT_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_ZOOM, PROJECT_R } from './layout';
+import { AGENT_R, belongsTo, GROUP_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_ZOOM, PROJECT_R } from './layout';
 import { agentBend, hubCurve } from './geom';
 
 // Un solo requestAnimationFrame para todo el grafo: cámara (pan + zoom +
@@ -70,7 +70,7 @@ const normAngle = (a: number) => {
 };
 
 function restOpacity(ctl: MotionControl, g: string): number {
-  return ctl.focus === null || g === ctl.focus ? 1 : 0;
+  return ctl.focus === null || belongsTo(g, ctl.focus) ? 1 : 0;
 }
 
 function interpCam(a: Anim, el: number): { cam: Cam; done: boolean } {
@@ -497,6 +497,57 @@ function orbitSystem(world: HTMLElement, key: string, e: number, baseYaw: number
     return { x, y, px, py, nx: px + Math.cos(ang) * r, ny: py + Math.sin(ang) * r * ct, k: 1 + CAM_DEPTH * z, z };
   };
   const fadeOf = (z: number) => (1 - 0.5 * (1 - z) / 2).toFixed(3);
+  // Los grupos del proyecto y sus agentes giran con él como un cuerpo rígido, alrededor del proyecto.
+  const root = world.querySelector<HTMLElement>(`div.eco-gorbit-p[data-key="${sel}"]`);
+  const cx = Number(root?.dataset.x), cy = Number(root?.dataset.y);
+  const about = (X: number, Y: number) => {
+    const ox = X - cx, oy = Y - cy;
+    const r = Math.hypot(ox, oy);
+    if (!root || r < 0.5) return { nx: X, ny: Y, k: 1, z: 0 };
+    const ang = Math.atan2(oy, ox) + yaw;
+    const z = Math.sin(ang) * st;
+    return { nx: cx + Math.cos(ang) * r, ny: cy + Math.sin(ang) * r * ct, k: 1 + CAM_DEPTH * z, z };
+  };
+  const nested = (k: string | undefined) => !!k && k !== key && belongsTo(k, key);
+  for (const w of world.querySelectorAll<HTMLElement>('div.eco-gorbit-p')) {
+    if (!nested(w.dataset.key)) continue;
+    if (flat) { w.style.transform = ''; w.style.opacity = ''; w.style.zIndex = ''; continue; }
+    const x = Number(w.dataset.x), y = Number(w.dataset.y);
+    const o = about(x, y);
+    w.style.transform = `translate(${(o.nx - x).toFixed(2)}px,${(o.ny - y).toFixed(2)}px) scale(${o.k.toFixed(4)})`;
+    w.style.opacity = fadeOf(o.z);
+    w.style.zIndex = String(Math.round(100 + o.z * 50));
+  }
+  for (const el of world.querySelectorAll<SVGPathElement>('[data-orbit-gedge]')) {
+    if (!nested(el.dataset.orbitGedge)) continue;
+    const x = Number(el.dataset.x), y = Number(el.dataset.y);
+    const o = about(x, y);
+    el.setAttribute('d', flat ? hubCurve(cx, cy, PROJECT_R, x, y, GROUP_R) : hubCurve(cx, cy, PROJECT_R, o.nx, o.ny, GROUP_R * o.k));
+  }
+  for (const el of world.querySelectorAll<HTMLElement | SVGElement>('[data-orbit], [data-orbit-edge]')) {
+    const g = el.dataset.orbit ?? el.dataset.orbitEdge;
+    if (!nested(g)) continue;
+    const x = Number(el.dataset.x), y = Number(el.dataset.y), px = Number(el.dataset.px), py = Number(el.dataset.py);
+    const pr = Number(el.dataset.pr);
+    if (el instanceof SVGPathElement) {
+      if (flat) { el.setAttribute('d', hubCurve(px, py, pr, x, y, AGENT_R, agentBend(pr, PROJECT_R, 0))); el.style.opacity = ''; continue; }
+      const o = about(x, y), P = about(px, py);
+      el.setAttribute('d', hubCurve(P.nx, P.ny, pr * P.k, o.nx, o.ny, AGENT_R * o.k, agentBend(pr, PROJECT_R, e)));
+      el.style.opacity = fadeOf(o.z);
+      continue;
+    }
+    const aid = (el as HTMLElement).dataset.aid;
+    if (flat) {
+      el.style.transform = ''; el.style.opacity = ''; el.style.zIndex = '';
+      if (aid) agentPos.set(aid, { x, y, k: 1, px, py });
+      continue;
+    }
+    const o = about(x, y), P = about(px, py);
+    if (aid) agentPos.set(aid, { x: o.nx, y: o.ny, k: o.k, px: P.nx, py: P.ny });
+    el.style.transform = `translate(${(o.nx - x).toFixed(2)}px,${(o.ny - y).toFixed(2)}px) scale(${o.k.toFixed(4)})`;
+    el.style.opacity = fadeOf(o.z);
+    el.style.zIndex = String(Math.round(100 + o.z * 50));
+  }
   for (const el of world.querySelectorAll<HTMLElement | SVGElement>(`[data-orbit="${sel}"]`)) {
     const aid = el instanceof HTMLElement ? el.dataset.aid : undefined;
     if (flat) {
@@ -667,7 +718,9 @@ function orbitAll(world: HTMLElement, hub: { x: number; y: number }, e: number, 
   // El sistema que recibe la cámara queda encima de todo mientras dura el paso.
   const hb = handoff && handoff.b > 0 ? handoff : null;
 
-  // Proyectos: orbitan eco.
+  const hbRoot = hb ? projects.find((w) => w.dataset.key === hb.key) : undefined;
+  const hbX = Number(hbRoot?.dataset.x), hbY = Number(hbRoot?.dataset.y);
+  // Proyectos (y sus grupos): orbitan eco.
   const plane = new Map<string, { X: number; Y: number; p: Pt }>();
   for (const w of projects) {
     const x = Number(w.dataset.x), y = Number(w.dataset.y);
@@ -677,8 +730,17 @@ function orbitAll(world: HTMLElement, hub: { x: number; y: number }, e: number, 
     let p = proj(X, Y);
     // El proyecto que recibe la cámara se desliza a su lugar (sin profundidad).
     if (hb && key === hb.key) p = lerpPt(p, { sx: x, sy: y, k: 1, z: 0 }, hb.b);
+    // Sus grupos lo acompañan a la órbita del proyecto.
+    else if (hb && hbRoot && belongsTo(key, hb.key)) p = lerpPt(p, projectOrbitPt(x, y, hbX, hbY, hb.yaw, hb.pe), hb.b);
     plane.set(key, { X, Y, p });
-    apply(w, x, y, p, hb && key === hb.key ? '2000' : undefined);
+    apply(w, x, y, p, hb && belongsTo(key, hb.key) ? '2000' : undefined);
+  }
+  for (const el of world.querySelectorAll<SVGPathElement>('[data-orbit-gedge]')) {
+    const x = Number(el.dataset.x), y = Number(el.dataset.y);
+    const G = plane.get(el.dataset.orbitGedge ?? ''), P = plane.get(el.dataset.parent ?? '');
+    el.setAttribute('d', flat || !G || !P
+      ? hubCurve(Number(el.dataset.px), Number(el.dataset.py), PROJECT_R, x, y, GROUP_R)
+      : hubCurve(P.p.sx, P.p.sy, PROJECT_R * P.p.k, G.p.sx, G.p.sy, GROUP_R * G.p.k));
   }
   for (const el of world.querySelectorAll<SVGPathElement>('[data-orbit-pedge]')) {
     const x = Number(el.dataset.x), y = Number(el.dataset.y);
@@ -697,6 +759,7 @@ function orbitAll(world: HTMLElement, hub: { x: number; y: number }, e: number, 
       let p = proj(P.X + r.x, P.Y + r.y);
       // Sus agentes pasan de la órbita alrededor de eco a la órbita propia del proyecto.
       if (hb && group === hb.key) p = lerpPt(p, projectOrbitPt(x, y, px, py, hb.yaw, hb.pe), hb.b);
+      else if (hb && hbRoot && belongsTo(group, hb.key)) p = lerpPt(p, projectOrbitPt(x, y, hbX, hbY, hb.yaw, hb.pe), hb.b);
       return { x, y, p, parent: P.p };
     }
     const r = rot(x - px, y - py, yawP);
@@ -708,7 +771,7 @@ function orbitAll(world: HTMLElement, hub: { x: number; y: number }, e: number, 
     if (el instanceof HTMLElement && el.dataset.aid) agentPos.set(el.dataset.aid, flat
       ? { x: o.x, y: o.y, k: 1, px: o.parent.sx, py: o.parent.sy }
       : { x: o.p.sx, y: o.p.sy, k: o.p.k, px: o.parent.sx, py: o.parent.sy });
-    apply(el, o.x, o.y, o.p, hb && group === hb.key ? String(Math.round(2000 + o.p.z * 50)) : undefined);
+    apply(el, o.x, o.y, o.p, hb && belongsTo(group, hb.key) ? String(Math.round(2000 + o.p.z * 50)) : undefined);
   }
   for (const el of world.querySelectorAll<SVGPathElement>('[data-orbit-edge]')) {
     const o = place(el, el.dataset.orbitEdge ?? '');
