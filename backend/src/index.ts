@@ -284,6 +284,7 @@ app.delete('/auth/user', async (req: Request, res: Response) => {
 // los assets (que GET sin headers especiales) sin pasar por la guardia de
 // X-Eco-Client. Index automático para `/`.
 const frontendDistEarly = process.env.ECO_FRONTEND_DIST;
+const servesFrontend = !!frontendDistEarly && fsExistsSync(frontendDistEarly);
 if (frontendDistEarly && fsExistsSync(frontendDistEarly)) {
   console.log(`[static] sirviendo frontend desde ${frontendDistEarly}`);
   app.use(express.static(frontendDistEarly, {
@@ -3089,7 +3090,10 @@ server.listen(config.port, config.host, () => {
   // Acceso remoto: si el toggle quedó activado, se republica en la tailnet
   // sin que el user tenga que hacer nada. Best-effort — si Tailscale está
   // apagado solo queda el warning y la app sigue funcionando local.
-  void tailnet.restoreTailnet(config.port);
+  // Solo el backend que sirve el frontend: uno de desarrollo se quedaba con
+  // el :443 de la app en cada reinicio y el cliente remoto recibía el JSON
+  // de "X-Eco-Client requerido" en vez de la página.
+  if (servesFrontend) void tailnet.restoreTailnet(config.port);
 
   // GC de worktrees: limpia los que no tienen cambios al startup. En segundo
   // plano — el server ya escucha y no debe esperar a que terminen cientos de git.
