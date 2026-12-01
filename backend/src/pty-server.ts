@@ -64,7 +64,10 @@ function scheduleAgentLaunch(session: PtySession): void {
   if (process.env.ECO_PTY_AUTOCLAUDE === '0') return;
   const base = LAUNCH_COMMAND[session.agent];
   if (!base) return;
-  const command = shouldResumeClaude(session) ? `${base} --continue` : base;
+  // `--continue` sale con error si el CLI no encuentra qué retomar (el transcript existe pero
+  // no es retomable): el `||` arranca entonces una sesión nueva. PowerShell 5 no tiene `||`.
+  const canChain = !/powershell|pwsh/i.test(defaultShell());
+  const command = canChain && shouldResumeClaude(session) ? `${base} --continue || ${base}` : base;
   setTimeout(() => {
     if (session.exited) return;
     try { session.pty.write(`${command}\r`); } catch { /* noop */ }

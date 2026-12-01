@@ -125,7 +125,9 @@ export function useDevServerControl(bubbleId: string, workspace: string) {
 
 // Cuando un dev server termina de levantar, abre su página en el navegador de
 // la bubble. Solo backend → backend; con frontend vivo o en camino → frontend.
-export function useAutoOpenDevPage(bubbleId: string) {
+export function useAutoOpenDevPage(bubbleId: string, visible = true) {
+  const visibleRef = useRef(visible);
+  useEffect(() => { visibleRef.current = visible; }, [visible]);
   useEffect(() => {
     const last: Record<string, DevRoleState> = {};
     const pending: Record<string, boolean> = {};
@@ -143,7 +145,9 @@ export function useAutoOpenDevPage(bubbleId: string) {
     }).catch((e) => console.warn('[dev] /dev/active', e));
     const open = (url: string) => {
       if (!url) return;
-      ecoEmit('eco:switch_tab', { tab: 'browser', bubbleId });
+      // Una bubble que no está a la vista no cambia de panel: solo se
+      // recarga su navegador si ya estaba abierto.
+      if (visibleRef.current) ecoEmit('eco:switch_tab', { tab: 'browser', bubbleId });
       window.setTimeout(() => ecoEmit('eco:browser_navigate', { bubbleId, url }), NAVIGATE_DELAY_MS);
     };
     const off = ecoOn('eco:dev_status', (d) => {

@@ -21,7 +21,7 @@ import { useWorkspaces } from './hooks/useWorkspaces';
 import { emit as ecoEmit } from './lib/eco-bus';
 import { queueBrowserOpen, noteBrowserActivity } from './lib/browser-pending';
 import { hydrateDocs, startUserDocListeners } from './lib/user-sync';
-import { hydrateCategories } from './hooks/useCategories';
+import { archivedWithCategory, getArchivedCategoryById, getCategoryById, hydrateCategories, setCategoryArchived, setCategoryOps } from './hooks/useCategories';
 import {
   getBubbleGroupById, hydrateBubbleGroups, removeBubbleGroup, setBubbleGroupArchived, setGroupOps, upsertBubbleGroup,
 } from './hooks/useBubbleGroups';
@@ -579,6 +579,39 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
     return () => setGroupOps(null);
   }, []);
 
+  const categoryOpsRef = useRef({
+    archive: (_id: string) => {},
+    restore: (_id: string) => {},
+    activeCount: (_id: string): number => 0,
+  });
+  categoryOpsRef.current = {
+    archive: (id) => {
+      if (!getCategoryById(id)) return;
+      // Antes que los agentes: restaurar usa esta marca para saber cuáles se archivaron con ella.
+      setCategoryArchived(id, true);
+      for (const b of bubbles.bubbles) {
+        if (b.archived || !(b.categoryIds ?? []).includes(id)) continue;
+        bubbles.archiveBubble(b.id);
+        finishCloseUi(b.id);
+      }
+    },
+    restore: (id) => {
+      const cat = getArchivedCategoryById(id);
+      if (!cat) return;
+      for (const b of archivedWithCategory(cat, bubbles.bubbles)) bubbles.unarchiveBubble(b.id);
+      setCategoryArchived(id, false);
+    },
+    activeCount: (id) => bubbles.bubbles.filter((b) => !b.archived && (b.categoryIds ?? []).includes(id)).length,
+  };
+  useEffect(() => {
+    setCategoryOps({
+      archive: (id) => categoryOpsRef.current.archive(id),
+      restore: (id) => categoryOpsRef.current.restore(id),
+      activeCount: (id) => categoryOpsRef.current.activeCount(id),
+    });
+    return () => setCategoryOps(null);
+  }, []);
+
   function confirmCloseNow() {
     if (!confirmCloseId) return;
     const id = confirmCloseId;
@@ -827,6 +860,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
                     }}>
                       <AgentDetail
                         bubble={b}
+                        visible={isActive}
                         workspaces={workspacesHook.list.workspaces}
                         onBack={handleBackFromDetail}
                         onRename={(title) => bubbles.renameBubble(b.id, title)}

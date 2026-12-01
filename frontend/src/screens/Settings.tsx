@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { lockOnStartEnabled, setLockOnStart } from '@/lib/lock-pin';
 import { useTheme, useTokens } from '@/design/theme';
@@ -7,7 +8,7 @@ import { Btn, IconBtn, StatusDot, Toggle, Card, PageHeader, Segmented, IconTile,
 import {
   IconSettings, IconKey, IconFolder, IconFolderOpen, IconShield, IconLayers,
   IconInfo, IconCheck, IconCpu, IconTerminal, IconGlobe, IconAlert,
-  IconCommand, IconBolt, IconLock, IconTrash, IconPlus, IconMinus, IconX, IconBranch, IconGithub, IconSearch, IconFile, IconExt, IconEdit, IconChevR, type IconProps,
+  IconCommand, IconBolt, IconLock, IconTrash, IconArchive, IconPlus, IconMinus, IconX, IconBranch, IconGithub, IconSearch, IconFile, IconExt, IconEdit, IconChevR, type IconProps,
   IconGroup,
 } from '@/design/icons';
 import { EcoMark } from '@/design/EcoMark';
@@ -24,7 +25,7 @@ import { useObsidian, pickVaultFolder } from '@/hooks/useObsidian';
 import { useMcpConfig } from '@/hooks/useMcpConfig';
 import { useTailnet } from '@/hooks/useTailnet';
 import { useNoSleep } from '@/hooks/useNoSleep';
-import { useCategories, CATEGORY_PALETTE } from '@/hooks/useCategories';
+import { categoryOps, useCategories, CATEGORY_PALETTE, type Category } from '@/hooks/useCategories';
 import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useWorkspaceConfig, saveWorkspaceConfig } from '@/lib/workspace-config';
 import { useIsAdmin } from '@/lib/auth-role';
@@ -1446,12 +1447,18 @@ function SectionAppearance() {
 }
 
 // Editor de categorías: alta arriba y una celda por categoría con su color,
-// nombre editable y borrar. Persiste vía useCategories (sincronizado a
-// Firestore).
+// nombre editable y archivar (se restaura desde Archivados). Persiste vía
+// useCategories (sincronizado a Firestore).
 function CategoryManager() {
   const tr = useT();
-  const { categories, add, update, remove } = useCategories();
+  const { categories, add, update } = useCategories();
   const [draftName, setDraftName] = useState('');
+  const [confirmArchive, setConfirmArchive] = useState<{ cat: Category; n: number } | null>(null);
+  const archive = (cat: Category) => {
+    const n = categoryOps().activeCount(cat.id);
+    if (n > 0) setConfirmArchive({ cat, n });
+    else categoryOps().archive(cat.id);
+  };
   const nextColor = CATEGORY_PALETTE[categories.length % CATEGORY_PALETTE.length]!;
   const submit = () => {
     if (!draftName.trim()) return;
@@ -1486,9 +1493,42 @@ function CategoryManager() {
             <CategoryCard key={c.id} name={c.name} color={c.color}
               onName={(name) => update(c.id, { name })}
               onColor={(color) => update(c.id, { color })}
-              onRemove={() => remove(c.id)}/>
+              removeIcon={IconArchive}
+              removeTitle={tr('settings.categories.archive_tooltip')}
+              onRemove={() => archive(c)}/>
           ))}
         </div>
+      )}
+
+      {confirmArchive && createPortal(
+        <div role="dialog" aria-modal="true" className="eco-scrim" style={{ zIndex: 230 }}
+          onMouseDown={(e) => { if (e.target === e.currentTarget) setConfirmArchive(null); }}>
+          <div className="eco-dialog eco-dialog--sm" aria-label={tr('category.archive_confirm_title')}>
+            <div className="eco-dialog__head">
+              <span className="eco-dialog__tile"><IconArchive size={20}/></span>
+              <h2 className="eco-dialog__title">{tr('category.archive_confirm_title')}</h2>
+              <IconBtn icon={IconX} size={32} title={tr('common.cancel')} onClick={() => setConfirmArchive(null)}/>
+            </div>
+            <div className="eco-dialog__section">
+              <div className="eco-label">«{confirmArchive.cat.name}»</div>
+              <p className="eco-dialog__body">
+                {tr(confirmArchive.n === 1 ? 'category.archive_confirm_body_one' : 'category.archive_confirm_body_many', { n: confirmArchive.n })}
+              </p>
+            </div>
+            <div className="eco-dialog__foot">
+              <div className="eco-dialog__actions">
+                <button type="button" className="eco-btn eco-btn--lg eco-btn--outline" onClick={() => setConfirmArchive(null)}>
+                  {tr('common.cancel')}
+                </button>
+                <button type="button" className="eco-btn eco-btn--lg eco-btn--primary"
+                  onClick={() => { categoryOps().archive(confirmArchive.cat.id); setConfirmArchive(null); }}>
+                  {tr('category.archive')}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>,
+        document.body,
       )}
     </>
   );
@@ -1544,8 +1584,8 @@ function GroupManager() {
 // Celda de una categoría: el punto de color es el selector — clic → popover
 // con la paleta y un color personalizado (color picker nativo). El nombre se
 // edita al lado.
-function CategoryCard({ name, color, onName, onColor, onRemove, removeTitle, group }: {
-  name: string; color: string; removeTitle?: string; group?: boolean;
+function CategoryCard({ name, color, onName, onColor, onRemove, removeTitle, removeIcon, group }: {
+  name: string; color: string; removeTitle?: string; removeIcon?: typeof IconTrash; group?: boolean;
   onName: (name: string) => void; onColor: (color: string) => void; onRemove: () => void;
 }) {
   const tr = useT();
@@ -1585,7 +1625,7 @@ function CategoryCard({ name, color, onName, onColor, onRemove, removeTitle, gro
         onChange={(e) => onName(e.target.value)}
         placeholder={tr('settings.categories.name_placeholder')}
       />
-      <IconBtn icon={IconTrash} size={28} className="eco-iconbtn--danger"
+      <IconBtn icon={removeIcon ?? IconTrash} size={28} className={removeIcon ? undefined : 'eco-iconbtn--danger'}
         title={removeTitle ?? tr('settings.categories.delete_tooltip')} onClick={onRemove}/>
 
       {open && (

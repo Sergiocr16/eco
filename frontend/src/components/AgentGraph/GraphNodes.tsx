@@ -66,6 +66,12 @@ export function GraphEdges({ layout, cx, cy, ctx }: { layout: GraphLayout; cx: n
     const len = Math.hypot(pr.x - pr.parentX, pr.y - pr.parentY);
     return [pr.key, own ? { d: joinPaths([own.d, d]), len: own.len + len } : { d, len }];
   }));
+  // Un grupo cuelga de su proyecto: su recorrido suma el del proyecto (los proyectos van antes en la lista).
+  for (const pr of layout.projects) {
+    const up = pr.isGroup ? projectPath.get(pr.parentKey) : undefined;
+    const me = projectPath.get(pr.key);
+    if (up && me) projectPath.set(pr.key, { d: joinPaths([up.d, me.d]), len: up.len + me.len });
+  }
   return (
     <svg className="eco-gedges" aria-hidden="true">
       {layout.owners.map((o) => (
