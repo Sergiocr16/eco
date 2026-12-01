@@ -184,10 +184,13 @@ export function GraphView({ bubbles, onOpenAgent, groupMode = 'workspace', owner
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey]);
 
+  // Un foco restaurado llega sin `base`: se encuadra con el zoom que había al montar. Dividir
+  // por el zoom vigente lo cancelaba y los controles de zoom no movían nada.
+  const mountScaleRef = useRef(prefs.viewScale);
   const projectCam = (key: string, base: number | null): Cam | null => {
     const box = projectBox(layout, key);
     if (!box) return null;
-    const s = base ?? Math.max(0.3, Math.min(2.2, fitScale(box, W, H, 0.8))) / prefs.viewScale;
+    const s = base ?? Math.max(0.3, Math.min(2.2, fitScale(box, W, H, 0.8))) / mountScaleRef.current;
     return { cx: (box.x0 + box.x1) / 2, cy: (box.y0 + box.y1) / 2, s };
   };
   const focusedProject = focus ? layout.projects.find((x) => x.key === focus.key) ?? null : null;

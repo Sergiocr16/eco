@@ -1058,6 +1058,33 @@ function rowsToEnv(rows: EnvRow[]): Record<string, string> {
 
 type WorkspaceTab = 'server' | 'env' | 'branches';
 
+const ALT_COMMANDS_MAX = 10;
+
+// Otras líneas de comando del mismo rol: la primera (el campo de arriba) es la default y
+// cada bubble puede elegir cualquiera desde su tab Server.
+function AltCommands({ list, onChange }: { list: string[]; onChange: (next: string[]) => void }) {
+  const tr = useT();
+  return (
+    <>
+      {list.map((cmd, i) => (
+        <div key={i} className="eco-hstack" style={{ gap: 6 }}>
+          <input value={cmd} onChange={(e) => onChange(list.map((c, j) => (j === i ? e.target.value : c)))}
+            placeholder={tr('settings.srv.alt_placeholder')} aria-label={tr('settings.srv.alt_placeholder')}
+            spellCheck={false} autoCorrect="off" className="eco-field eco-field--sm eco-field--mono eco-grow" style={BOX_FIELD}/>
+          <IconBtn icon={IconX} size={28} title={tr('settings.srv.alt_remove')}
+            onClick={() => onChange(list.filter((_, j) => j !== i))}/>
+        </div>
+      ))}
+      {list.length < ALT_COMMANDS_MAX && (
+        <Btn kind="ghost" size="sm" icon={IconPlus} style={{ alignSelf: 'flex-start' }}
+          onClick={(e) => { e.preventDefault(); onChange([...list, '']); }}>
+          {tr('settings.srv.alt_add')}
+        </Btn>
+      )}
+    </>
+  );
+}
+
 function WorkspaceServerConfigField({ workspace }: { workspace: string }) {
   const tr = useT();
   const config = useWorkspaceConfig(workspace);
@@ -1067,16 +1094,19 @@ function WorkspaceServerConfigField({ workspace }: { workspace: string }) {
   const [main, setMain] = useState(srv.main);
   const [front, setFront] = useState(srv.frontend);
   const [back, setBack] = useState(srv.backend);
+  const [alts, setAlts] = useState(srv.alts);
   const [envRows, setEnvRows] = useState<EnvRow[]>(() => envToRows(srv.env));
   const [savedFlash, setSavedFlash] = useState(false);
   // srv.env es un objeto nuevo en cada hidratación — comparamos por JSON para
   // no resetear el draft en cada render.
   const srvEnvJson = JSON.stringify(srv.env);
+  const srvAltsJson = JSON.stringify(srv.alts);
   useEffect(() => {
     setDual(srv.dual); setMain(srv.main); setFront(srv.frontend); setBack(srv.backend);
+    setAlts(srv.alts);
     setEnvRows(envToRows(srv.env));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [srv.dual, srv.main, srv.frontend, srv.backend, srvEnvJson]);
+  }, [srv.dual, srv.main, srv.frontend, srv.backend, srvEnvJson, srvAltsJson]);
 
   const fileRef = useRef<HTMLInputElement>(null);
   const importTimer = useRef(0);
@@ -1086,12 +1116,12 @@ function WorkspaceServerConfigField({ workspace }: { workspace: string }) {
   const envTooLong = envRows.some((r) => r.v.length > ENV_MAX_VALUE);
   const envDirty = JSON.stringify(rowsToEnv(envRows)) !== srvEnvJson;
   const dirty = dual !== srv.dual || main !== srv.main || front !== srv.frontend
-    || back !== srv.backend || envDirty;
+    || back !== srv.backend || envDirty || JSON.stringify(alts) !== srvAltsJson;
 
   async function commit() {
     if (envInvalid || envTooLong) return;
     const ok = await saveWorkspaceConfig(workspace, {
-      server: { dual, main, frontend: front, backend: back, env: rowsToEnv(envRows) },
+      server: { dual, main, frontend: front, backend: back, alts, env: rowsToEnv(envRows) },
     });
     if (ok) { setSavedFlash(true); window.setTimeout(() => setSavedFlash(false), 1200); }
   }
@@ -1172,23 +1202,28 @@ function WorkspaceServerConfigField({ workspace }: { workspace: string }) {
             <span>{tr('settings.srv.dual')}</span>
           </label>
           {!dual ? (
-            <input value={main} onChange={(e) => setMain(e.target.value)}
-              placeholder="npm run dev -- --port $PORT"
-              spellCheck={false} autoCorrect="off" className={cmdClass} style={BOX_FIELD}/>
+            <div className="eco-vstack" style={{ gap: 6 }}>
+              <input value={main} onChange={(e) => setMain(e.target.value)}
+                placeholder="npm run dev -- --port $PORT"
+                spellCheck={false} autoCorrect="off" className={cmdClass} style={BOX_FIELD}/>
+              <AltCommands list={alts.main} onChange={(main) => setAlts((a) => ({ ...a, main }))}/>
+            </div>
           ) : (
             <div className="eco-hstack eco-hstack--wrap" style={{ gap: 12, alignItems: 'flex-start' }}>
-              <label className="eco-vstack eco-grow" style={{ gap: 6, flexBasis: 280 }}>
+              <div className="eco-vstack eco-grow" style={{ gap: 6, flexBasis: 280 }}>
                 <span className="eco-field-label">{tr('settings.srv.frontend')}</span>
-                <input value={front} onChange={(e) => setFront(e.target.value)}
+                <input aria-label={tr('settings.srv.frontend')} value={front} onChange={(e) => setFront(e.target.value)}
                   placeholder="frontend: npm run dev -- --port $PORT"
                   spellCheck={false} autoCorrect="off" className={cmdClass} style={BOX_FIELD}/>
-              </label>
-              <label className="eco-vstack eco-grow" style={{ gap: 6, flexBasis: 280 }}>
+                <AltCommands list={alts.frontend} onChange={(frontend) => setAlts((a) => ({ ...a, frontend }))}/>
+              </div>
+              <div className="eco-vstack eco-grow" style={{ gap: 6, flexBasis: 280 }}>
                 <span className="eco-field-label">{tr('settings.srv.backend')}</span>
-                <input value={back} onChange={(e) => setBack(e.target.value)}
+                <input aria-label={tr('settings.srv.backend')} value={back} onChange={(e) => setBack(e.target.value)}
                   placeholder="backend: PORT=$PORT node server.js"
                   spellCheck={false} autoCorrect="off" className={cmdClass} style={BOX_FIELD}/>
-              </label>
+                <AltCommands list={alts.backend} onChange={(backend) => setAlts((a) => ({ ...a, backend }))}/>
+              </div>
             </div>
           )}
           <div className="eco-sub">{tr('settings.srv.hint')}</div>

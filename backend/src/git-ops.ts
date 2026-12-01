@@ -1110,9 +1110,10 @@ const CHECK_FAILED = new Set(['FAILURE', 'ERROR', 'TIMED_OUT', 'CANCELLED', 'ACT
 const CHECK_PASSED = new Set(['SUCCESS', 'NEUTRAL', 'SKIPPED']);
 
 // `statusCheckRollup` mezcla CheckRun (status + conclusion) y StatusContext (state).
-function summarizeChecks(raw: unknown): PrChecks {
-  const out: PrChecks = { total: 0, passed: 0, failed: 0, pending: 0 };
-  if (!Array.isArray(raw)) return out;
+export type PrCheckItem = { name: string; workflow: string; state: 'passed' | 'failed' | 'pending'; url: string };
+
+function latestChecks(raw: unknown): PrCheckItem[] {
+  if (!Array.isArray(raw)) return [];
   // Un check re-ejecutado aparece una vez por corrida: cuenta solo la última.
   const latest = new Map<string, Record<string, unknown>>();
   for (const c of raw as Array<Record<string, unknown>>) {
@@ -1120,12 +1121,22 @@ function summarizeChecks(raw: unknown): PrChecks {
     const prev = latest.get(key);
     if (!prev || String(c.startedAt ?? '') >= String(prev.startedAt ?? '')) latest.set(key, c);
   }
-  for (const c of latest.values()) {
+  return [...latest.values()].map((c) => {
     const result = String(c.conclusion || c.state || '').toUpperCase();
+    return {
+      name: String(c.name ?? c.context ?? ''),
+      workflow: String(c.workflowName ?? ''),
+      state: CHECK_FAILED.has(result) ? 'failed' : CHECK_PASSED.has(result) ? 'passed' : 'pending',
+      url: String(c.detailsUrl ?? c.targetUrl ?? ''),
+    };
+  });
+}
+
+function summarizeChecks(raw: unknown): PrChecks {
+  const out: PrChecks = { total: 0, passed: 0, failed: 0, pending: 0 };
+  for (const c of latestChecks(raw)) {
     out.total++;
-    if (CHECK_FAILED.has(result)) out.failed++;
-    else if (CHECK_PASSED.has(result)) out.passed++;
-    else out.pending++;
+    out[c.state]++;
   }
   return out;
 }
@@ -1208,6 +1219,7 @@ export type PrDetails = {
   comments: PrComment[];
   additions?: number;
   deletions?: number;
+  checks: PrCheckItem[];
 };
 
 export type PrDetailsResult =
@@ -1224,7 +1236,7 @@ export async function pullRequestDetails(workspace: string, number: number): Pro
   // reviews completos (cada uno con su body + estado + comentarios inline).
   const r = await spawnAsync('gh', [
     'pr', 'view', String(number),
-    '--json', 'number,title,body,author,headRefName,baseRefName,state,isDraft,url,additions,deletions,commits,comments,reviews',
+    '--json', 'number,title,body,author,headRefName,baseRefName,state,isDraft,url,additions,deletions,commits,comments,reviews,statusCheckRollup',
   ], {
     cwd: workspace,
     timeout: 25_000,
@@ -1304,6 +1316,7 @@ export async function pullRequestDetails(workspace: string, number: number): Pro
       url: String(raw.url ?? ''),
       commitsCount: Array.isArray(raw.commits) ? raw.commits.length : 0,
       comments,
+      checks: latestChecks(raw.statusCheckRollup),
       ...(typeof raw.additions === 'number' ? { additions: raw.additions } : {}),
       ...(typeof raw.deletions === 'number' ? { deletions: raw.deletions } : {}),
     },

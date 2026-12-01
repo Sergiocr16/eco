@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTokens } from '@/design/theme';
 import { Btn, IconBtn } from '@/design/primitives';
 import { useIsPhone } from '@/hooks/useMediaQuery';
-import { IconBranch, IconExt, IconCheck, IconX, IconResume, IconAlert } from '@/design/icons';
+import { IconBranch, IconExt, IconCheck, IconX, IconResume, IconAlert, IconSearch, IconChevD } from '@/design/icons';
 import { apiFetch } from '@/lib/api';
 import { emit as ecoEmit, on as ecoOn } from '@/lib/eco-bus';
 import { ResizableSplit } from './ResizableSplit';
@@ -35,7 +35,10 @@ type PrDetails = {
   comments: PrComment[];
   additions?: number;
   deletions?: number;
+  checks?: PrCheck[];
 };
+
+type PrCheck = { name: string; workflow: string; state: 'passed' | 'failed' | 'pending'; url: string };
 
 type DetailsResult =
   | { ok: true; pr: PrDetails }
@@ -92,6 +95,16 @@ export function PRsView({ workspace, bubbleId }: Props) {
   }, [bubbleId]);
 
   const prs = list?.ok ? list.prs : [];
+  const [query, setQuery] = useState('');
+  const isPhone = useIsPhone();
+  const shown = useMemo(() => {
+    const words = query.toLowerCase().replace(/#/g, '').split(/\s+/).filter(Boolean);
+    if (words.length === 0) return prs;
+    return prs.filter((pr) => {
+      const hay = `${pr.number} ${pr.title} ${pr.author} ${pr.headRefName}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
+  }, [prs, query]);
 
   if (listLoading && !list) return <SubpanelLoading label={tr('prs.loading')}/>;
   if (list && !list.ok) {
@@ -124,8 +137,29 @@ export function PRsView({ workspace, bubbleId }: Props) {
               <IconResume size={14}/>
             </button>
           </div>
+          <label className={`eco-inputbar eco-inputbar--sm${isPhone ? ' eco-inputbar--on-sheet' : ''}`}
+            style={{ flex: 'none', margin: '0 0 8px' }}>
+            <IconSearch size={14}/>
+            <input
+              className="eco-input-bare"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
+              placeholder={tr('prs.list.search_placeholder')}
+              aria-label={tr('prs.list.search_placeholder')}/>
+            {query && (
+              <button type="button" className="eco-iconbtn eco-iconbtn--xs"
+                onClick={() => setQuery('')}
+                title={tr('prs.list.search_clear')} aria-label={tr('prs.list.search_clear')}>
+                <IconX size={13}/>
+              </button>
+            )}
+          </label>
           <div style={{ flex: 1, overflow: 'auto', minHeight: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
-            {prs.map((pr) => (
+            {shown.length === 0 && (
+              <div className="eco-sub" style={{ padding: '14px 12px' }}>{tr('prs.list.search_empty')}</div>
+            )}
+            {shown.map((pr) => (
               <PrRow key={pr.number} pr={pr}
                 active={selected === pr.number}
                 onClick={() => setSelected(pr.number)}/>
@@ -449,6 +483,8 @@ function PrDetailPane({
           </button>
         </div>
 
+        {pr?.checks && pr.checks.length > 0 && <ChecksSummary key={number} checks={pr.checks}/>}
+
         {msg && (
           <div className={`eco-banner eco-banner--${msg.kind} eco-mono`}
             style={{ fontSize: 12, overflowWrap: 'anywhere' }}>{msg.text}</div>
@@ -711,6 +747,55 @@ function CloseConfirm({
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+const CHECK_ORDER = { failed: 0, pending: 1, passed: 2 } as const;
+
+function ChecksSummary({ checks }: { checks: PrCheck[] }) {
+  const t = useTokens();
+  const tr = useT();
+  const failed = checks.filter((c) => c.state === 'failed').length;
+  const passed = checks.filter((c) => c.state === 'passed').length;
+  const pending = checks.length - failed - passed;
+  const [open, setOpen] = useState(failed > 0);
+  const colorOf = (s: PrCheck['state']) => (s === 'failed' ? t.err : s === 'pending' ? t.warn : t.ok);
+  const sorted = [...checks].sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state]);
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, alignItems: 'flex-start' }}>
+      <button type="button" className="eco-btn eco-btn--sm eco-btn--raised"
+        aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <span className="eco-dot" style={{ background: colorOf(failed > 0 ? 'failed' : pending > 0 ? 'pending' : 'passed') }}/>
+        {failed > 0
+          ? tr('git.minidock.checks_failed', { n: failed, total: checks.length })
+          : pending > 0
+            ? tr('git.minidock.checks_pending', { n: passed, total: checks.length })
+            : tr('git.minidock.checks_ok', { total: checks.length })}
+        <IconChevD size={13} style={{ transform: open ? 'rotate(180deg)' : undefined }}/>
+      </button>
+      {open && (
+        <div style={{
+          alignSelf: 'stretch', maxHeight: 190, overflow: 'auto', padding: '6px 4px',
+          borderRadius: 14, background: t.raised, display: 'flex', flexDirection: 'column',
+        }}>
+          {sorted.map((c) => {
+            const row = (
+              <>
+                <span className="eco-dot" style={{ background: colorOf(c.state), flex: 'none' }}/>
+                <span className="eco-truncate" style={{ flex: 1, color: t.text0 }}>{c.name || tr('common.empty_dash')}</span>
+                {c.workflow && <span className="eco-truncate" style={{ flex: '0 1 auto', maxWidth: '40%', color: t.text3, fontSize: 12 }}>{c.workflow}</span>}
+                <span style={{ flex: 'none', color: colorOf(c.state), fontSize: 12 }}>{tr(`prs.checks.${c.state}`)}</span>
+                {c.url && <IconExt size={13} style={{ flex: 'none', color: t.text3 }}/>}
+              </>
+            );
+            const style = { display: 'flex', alignItems: 'center', gap: 9, padding: '6px 10px', minWidth: 0, fontSize: 13, textDecoration: 'none', borderRadius: 10 };
+            return c.url
+              ? <a key={`${c.workflow}/${c.name}`} href={c.url} target="_blank" rel="noopener noreferrer" style={style}>{row}</a>
+              : <div key={`${c.workflow}/${c.name}`} style={style}>{row}</div>;
+          })}
+        </div>
+      )}
     </div>
   );
 }

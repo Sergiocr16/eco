@@ -473,7 +473,7 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
 
       {/* URL bar. Son ~11 controles en una fila que pide ~600px: en el
           teléfono envuelve, y los que solo tienen sentido en escritorio
-          (chip de path, presets de viewport, zoom) no se dibujan. */}
+          (presets de viewport, zoom) no se dibujan. */}
       <div style={{
         display: immersive ? 'none' : 'flex', alignItems: 'center', gap: 4,
         padding: compact ? '4px 8px' : narrow ? '6px 8px' : '6px 14px 10px',
@@ -518,21 +518,6 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
             </button>
           )}
         </div>
-        {(() => {
-          if (isPhone || narrow) return null;
-          if (!activeTab?.url) return null;
-          let path = '';
-          try {
-            const u = new URL(activeTab.url);
-            path = (u.pathname || '') + (u.search || '') + (u.hash || '');
-          } catch { path = ''; }
-          return (
-            <div title={activeTab.url} className="eco-chip eco-chip--on-card eco-mono"
-              style={{ display: 'block', maxWidth: 220, overflow: 'hidden', textOverflow: 'ellipsis', color: t.text3, fontSize: 12 }}>
-              url: <span style={{ color: t.text0 }}>{path || '/'}</span>
-            </div>
-          );
-        })()}
         {!narrow && <button
           type="button"
           onClick={() => setActiveUrl(draft)}

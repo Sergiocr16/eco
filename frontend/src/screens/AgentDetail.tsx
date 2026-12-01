@@ -302,7 +302,7 @@ export function AgentDetail({
   }, [bubble.id, split.show]);
 
   // Con dos paneles los dos tabs se funden en una sola píldora, en el lugar
-  // del que venga primero en el orden: ícono del primero | tab del segundo.
+  // del que venga primero en el orden: tab del primero (el ancla, con el candado) | ícono del segundo.
   const locked = !!split.group;
   const pair = split.group ?? (hasSplit ? split.open : null);
   const renderTab = (id: Tab, role: 'single' | 'anchor' | 'second') => {
@@ -322,7 +322,7 @@ export function AgentDetail({
             }
             if (!isOpen) split.show(id);
           };
-          const trail = role === 'second'
+          const trail = role === 'anchor'
             ? {
               icon: locked ? IconLock : IconLockOpen, on: locked,
               title: locked ? tr('detail.split.unlock') : tr('detail.split.lock'),
@@ -337,7 +337,7 @@ export function AgentDetail({
               tabId={id}
               active={role === 'single' ? isOpen : hasSplit}
               onClick={onClick}
-              compact={role === 'anchor' || (picking && isOpen)}
+              compact={role === 'second' || (picking && isOpen)}
               trail={trail}
               compactTitle={picking ? tr('detail.split.cancel') : undefined}
               label={def.labelKey === 'Git' ? 'Git' : tr(def.labelKey)}
@@ -811,7 +811,7 @@ function TabBtn({
 }: {
   active: boolean; onClick: () => void; label: string; icon: (p: IconProps) => JSX.Element; badge?: number;
   iconOnly?: boolean;
-  // Comprimido: solo el ícono, en color de acento (ancla del split).
+  // Comprimido: solo el ícono, en color de acento (segundo panel del split).
   compact?: boolean;
   // Acción al final del tab: abrir el split, o el candado del grupo.
   trail?: { icon: (p: IconProps) => JSX.Element; title: string; on: boolean; run: () => void };

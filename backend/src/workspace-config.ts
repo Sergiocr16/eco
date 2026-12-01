@@ -18,16 +18,19 @@ export type WorkspaceServerConfig = {
   main: string;
   frontend: string;
   backend: string;
+  // Otras líneas de comando por rol, además de la de arriba (la default). Cada bubble elige cuál usa.
+  alts: ServerAlts;
   // Variables extra que se inyectan al spawn de cada dev server del workspace.
   // Las vars propias de Eco (PORT, HOST, etc.) se aplican después y ganan.
   env: Record<string, string>;
 };
+export type ServerAlts = { main: string[]; frontend: string[]; backend: string[] };
 export type WorkspaceConfig = {
   server: WorkspaceServerConfig;
   baseBranches: string; // CSV
 };
 
-const EMPTY_SERVER: WorkspaceServerConfig = { dual: false, main: '', frontend: '', backend: '', env: {} };
+const EMPTY_SERVER: WorkspaceServerConfig = { dual: false, main: '', frontend: '', backend: '', alts: { main: [], frontend: [], backend: [] }, env: {} };
 const EMPTY: WorkspaceConfig = { server: { ...EMPTY_SERVER }, baseBranches: '' };
 
 type Store = Record<string, WorkspaceConfig>;
@@ -51,13 +54,28 @@ function normalizeEnv(raw: unknown): Record<string, string> {
   return out;
 }
 
+const ALTS_MAX = 10;
+const CMD_MAX = 2000;
+
 function normalizeServer(raw: unknown): WorkspaceServerConfig {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const rawAlts = (s.alts && typeof s.alts === 'object' ? s.alts : {}) as Record<string, unknown>;
+  // Sin línea default, la primera alternativa pasa a serlo.
+  const role = (name: 'main' | 'frontend' | 'backend') => {
+    const list = [s[name], ...(Array.isArray(rawAlts[name]) ? rawAlts[name] as unknown[] : [])]
+      .filter((x): x is string => typeof x === 'string')
+      .map((x) => x.trim().slice(0, CMD_MAX))
+      .filter(Boolean);
+    const [first = '', ...rest] = [...new Set(list)];
+    return { first, rest: rest.slice(0, ALTS_MAX) };
+  };
+  const main = role('main'), frontend = role('frontend'), backend = role('backend');
   return {
     dual: !!s.dual,
-    main: typeof s.main === 'string' ? s.main : '',
-    frontend: typeof s.frontend === 'string' ? s.frontend : '',
-    backend: typeof s.backend === 'string' ? s.backend : '',
+    main: main.first,
+    frontend: frontend.first,
+    backend: backend.first,
+    alts: { main: main.rest, frontend: frontend.rest, backend: backend.rest },
     env: normalizeEnv(s.env),
   };
 }
@@ -102,7 +120,7 @@ export function getFor(workspace: string): WorkspaceConfig {
 /** Merge parcial (admin). Si la config queda totalmente vacía, borra la entrada. */
 export function setFor(
   workspace: string,
-  patch: { server?: Partial<WorkspaceServerConfig>; baseBranches?: string },
+  patch: { server?: Partial<Omit<WorkspaceServerConfig, 'alts'>> & { alts?: Partial<ServerAlts> }; baseBranches?: string },
 ): WorkspaceConfig {
   const store = readStore();
   const current = store[workspace] ?? { ...EMPTY, server: { ...EMPTY_SERVER } };
