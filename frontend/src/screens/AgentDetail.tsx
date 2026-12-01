@@ -146,6 +146,8 @@ type Props = {
   // True cuando este AgentDetail ES la ventana aparte: oculta el mic y el
   // "abrir en ventana nueva"; el back cierra la ventana.
   solo?: boolean;
+  // False mientras otra bubble u otra pantalla está a la vista (keep-alive).
+  visible?: boolean;
 };
 
 type Tab = 'terminal' | 'git' | 'browser' | 'server' | 'files' | 'notes';
@@ -186,7 +188,7 @@ const TAB_DEFS: Record<Tab, { labelKey: string; icon: (p: IconProps) => JSX.Elem
 export function AgentDetail({
   bubble, workspaces, onBack, onRename, onClose, onChangeWorkspace,
   onToggleCategory,
-  onOpenInNewWindow, solo = false,
+  onOpenInNewWindow, solo = false, visible = true,
 }: Props) {
   const t = useTokens();
   const tr = useT();
@@ -226,7 +228,7 @@ export function AgentDetail({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [picking]);
-  useAutoOpenDevPage(bubble.id);
+  useAutoOpenDevPage(bubble.id, visible);
   const splitRef = useRef<HTMLDivElement | null>(null);
   const [draggingSplit, setDraggingSplit] = useState(false);
   // Orden global de los tabs (persistido para TODOS los agentes en
@@ -1451,7 +1453,14 @@ function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesC
   const limit = tokens != null && tokens > CONTEXT_STANDARD ? CONTEXT_LARGE : CONTEXT_STANDARD;
   const pct = tokens != null ? Math.min(100, Math.round((tokens / limit) * 100)) : null;
   const working = status?.state === 'working';
-  const prColor = pr ? (pr.checks && pr.checks.failed > 0 ? t.err : prStateColor(t, pr.state)) : t.text3;
+  const prDraft = !!pr && pr.state === 'OPEN' && pr.isDraft;
+  const prColor = pr ? (prDraft ? t.text2 : prStateColor(t, pr.state)) : t.text3;
+  const prLabel = !pr ? ''
+    : pr.state === 'MERGED' ? tr('prs.banner.state.merged')
+    : pr.state === 'CLOSED' ? tr('prs.banner.state.closed')
+    : prDraft ? tr('prs.banner.state.draft')
+    : tr('prs.banner.state.ready');
+  const checksFailed = !!pr?.checks && pr.checks.failed > 0;
   const label = tr('detail.sidebar.show');
   return (
     <div className="eco-ctxchips">
@@ -1462,7 +1471,12 @@ function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesC
         <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={pr.title}>
           <span className="eco-dot" style={{ background: prColor }}/>
           <span className="eco-mono">#{pr.number}</span>
-          {pr.checks && pr.checks.total > 0 && <span className="eco-faint">{pr.checks.passed}/{pr.checks.total}</span>}
+          <span style={{ color: prColor }}>{prLabel}</span>
+          {pr.checks && pr.checks.total > 0 && (
+            <span className={checksFailed ? undefined : 'eco-faint'} style={checksFailed ? { color: t.err } : undefined}>
+              {pr.checks.passed}/{pr.checks.total}
+            </span>
+          )}
         </button>
       )}
       {(pct != null || filesCount > 0) && <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={label}>

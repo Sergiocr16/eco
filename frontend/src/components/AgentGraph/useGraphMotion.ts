@@ -1,6 +1,6 @@
 import { useEffect, useRef, type RefObject } from 'react';
 import { mixHex } from './palette';
-import { AGENT_R, belongsTo, GROUP_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_ZOOM, PROJECT_R } from './layout';
+import { AGENT_R, belongsTo, groupParentKey, GROUP_R, HUB_GROUP, HUB_R, MOON_ORBIT, MOON_ZOOM, PROJECT_R } from './layout';
 import { agentBend, hubCurve } from './geom';
 
 // Un solo requestAnimationFrame para todo el grafo: cámara (pan + zoom +
@@ -620,14 +620,26 @@ function movePulses(world: HTMLElement, live: boolean, focus: string | null, t: 
     const group = el.dataset.group ?? '';
     // Dentro de un proyecto solo se ven los suyos (los demás están desvanecidos).
     const agentEdge = world.querySelector<SVGPathElement>(`[data-orbit-edge][data-aid="${CSS.escape(id)}"]`);
-    if (!agentEdge || (focus !== null && focus !== group)) { el.setAttribute('opacity', '0'); continue; }
-    const projectEdge = focus === null ? world.querySelector<SVGPathElement>(`[data-orbit-pedge="${CSS.escape(group)}"]`) : null;
+    if (!agentEdge || (focus !== null && !belongsTo(group, focus))) { el.setAttribute('opacity', '0'); continue; }
+    // Tramos del recorrido que se ven: eco → proyecto, proyecto → grupo (si el agente es de un grupo) y el del agente.
+    const parent = groupParentKey(group);
+    const path: SVGPathElement[] = [];
+    if (focus === null) {
+      const pe = world.querySelector<SVGPathElement>(`[data-orbit-pedge="${CSS.escape(parent ?? group)}"]`);
+      if (pe) path.push(pe);
+    }
+    if (parent !== null && focus !== group) {
+      const ge = world.querySelector<SVGPathElement>(`[data-orbit-gedge="${CSS.escape(group)}"]`);
+      if (ge) path.push(ge);
+    }
+    path.push(agentEdge);
     const dur = Number(el.dataset.dur) * 1000;
     const q = ((t + Number(el.dataset.phase) * 1000) % dur) / dur;
-    const l1 = projectEdge ? projectEdge.getTotalLength() : 0;
-    const l2 = agentEdge.getTotalLength();
-    const at = q * (l1 + l2);
-    const pt = projectEdge && at < l1 ? projectEdge.getPointAtLength(at) : agentEdge.getPointAtLength(at - l1);
+    const lens = path.map((s) => s.getTotalLength());
+    let at = q * lens.reduce((a, b) => a + b, 0);
+    let seg = 0;
+    while (seg < path.length - 1 && at > lens[seg]!) { at -= lens[seg]!; seg++; }
+    const pt = path[seg]!.getPointAtLength(at);
     el.setAttribute('cx', pt.x.toFixed(1));
     el.setAttribute('cy', pt.y.toFixed(1));
     // Igual que el pulso plano: aparece al salir y se apaga al llegar.

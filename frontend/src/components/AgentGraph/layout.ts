@@ -98,6 +98,12 @@ function groupByWorkspace(input: LayoutInput) {
   });
 }
 
+/** Proyecto del que cuelga el grupo `key`, o null si `key` no es un grupo. */
+export function groupParentKey(key: string): string | null {
+  const i = key.lastIndexOf(SEP + GROUP_PREFIX);
+  return i < 0 ? null : key.slice(0, i);
+}
+
 /** El nodo `key` es `parent` o un grupo de agentes que cuelga de él. */
 export function belongsTo(key: string, parent: string): boolean {
   return key === parent || key.startsWith(parent + SEP + GROUP_PREFIX);

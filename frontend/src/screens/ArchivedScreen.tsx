@@ -4,6 +4,7 @@ import { IconArchive, IconGroup, IconRotateCcw, IconSearch, IconTrash, IconX } f
 import { Btn, Card, IconBtn, IconTile, PageHeader, bubbleLetter } from '@/design/primitives';
 import type { Bubble } from '@/lib/types';
 import { groupOps, useBubbleGroups, type BubbleGroup } from '@/hooks/useBubbleGroups';
+import { archivedWithCategory, categoryOps, useCategories, type Category } from '@/hooks/useCategories';
 
 type Props = {
   bubbles: Bubble[];
@@ -34,7 +35,17 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
     .map((group): { group: BubbleGroup; items: Bubble[] } => ({ group, items: list.filter((b) => b.groupId === group.id) }))
     .filter((g) => g.items.length > 0);
   const inGroup = new Set(grouped.flatMap((g) => g.items.map((b) => b.id)));
-  const loose = list.filter((b) => !inGroup.has(b.id));
+  // Una categoría archivada se muestra aunque no le queden agentes: es el único lugar para restaurarla.
+  const { archived: archivedCats, remove: removeCategory } = useCategories();
+  const taken = new Set(inGroup);
+  const byCategory = archivedCats
+    .map((cat): { cat: Category; items: Bubble[] } => {
+      const items = archivedWithCategory(cat, list).filter((b) => !taken.has(b.id));
+      for (const b of items) taken.add(b.id);
+      return { cat, items };
+    })
+    .filter((c) => c.items.length > 0 || !query.trim());
+  const loose = list.filter((b) => !taken.has(b.id));
   const renderRow = (b: Bubble) => (
     <ArchivedRow
       key={b.id}
@@ -51,7 +62,7 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
         eyebrow={tr('nav.archived')}
         title={tr('archived.title')}
         sub={tr('archived.sub')}
-        actions={bubbles.some((b) => b.archived) ? (
+        actions={bubbles.some((b) => b.archived) || archivedCats.length > 0 ? (
           <label className="eco-inputbar eco-inputbar--on-sheet" style={{ flex: '1 1 240px', maxWidth: 320 }}>
             <IconSearch size={15}/>
             <input
@@ -87,7 +98,33 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
         </Card>
       ))}
 
-      {(loose.length > 0 || grouped.length === 0) && (
+      {byCategory.map(({ cat, items }) => (
+        <Card key={cat.id} variant="list">
+          <div className="eco-row" style={{ minHeight: 0 }}>
+            <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
+              <span className="eco-dot eco-dot--lg" style={{ background: cat.color, flex: 'none' }}/>
+              <span className="eco-row__title eco-truncate">{cat.name}</span>
+              <span className="eco-sub">
+                {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
+                {` · ${tr('category.archived_badge')}`}
+              </span>
+            </div>
+            <div className="eco-row__end">
+              <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('category.restore_tooltip')}
+                onClick={() => categoryOps().restore(cat.id)}>
+                {tr('category.restore')}
+              </Btn>
+              {items.length === 0 && (
+                <IconBtn icon={IconTrash} size={32} className="eco-iconbtn--danger"
+                  title={tr('settings.categories.delete_tooltip')} onClick={() => removeCategory(cat.id)}/>
+              )}
+            </div>
+          </div>
+          {items.map(renderRow)}
+        </Card>
+      ))}
+
+      {(loose.length > 0 || (grouped.length === 0 && byCategory.length === 0)) && (
         <Card variant="list">
           {loose.length === 0 ? <EmptyState/> : loose.map(renderRow)}
         </Card>

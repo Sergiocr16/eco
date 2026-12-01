@@ -16,6 +16,8 @@ export type Category = {
   id: string;
   name: string;
   color: string;  // hex o token CSS
+  archived?: boolean;
+  archivedAt?: number;
 };
 
 const STORAGE_KEY = 'eco.categories';
@@ -57,20 +59,23 @@ export const CATEGORY_PALETTE = [
   '#475569', // pizarra oscuro
 ];
 
+function clean(value: unknown): Category[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter((c): c is Category =>
+      !!c && typeof c === 'object'
+      && typeof (c as Category).id === 'string'
+      && typeof (c as Category).name === 'string'
+      && typeof (c as Category).color === 'string')
+    .map((c) => ({
+      id: c.id, name: c.name, color: c.color,
+      ...(c.archived ? { archived: true, archivedAt: typeof c.archivedAt === 'number' ? c.archivedAt : Date.now() } : {}),
+    }));
+}
+
 function load(): Category[] {
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return [];
-    const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter((c): c is Category =>
-        !!c && typeof c === 'object'
-        && typeof (c as Category).id === 'string'
-        && typeof (c as Category).name === 'string'
-        && typeof (c as Category).color === 'string')
-      .map((c) => ({ id: c.id, name: c.name, color: c.color }));
-  } catch { return []; }
+  try { return clean(JSON.parse(window.localStorage.getItem(STORAGE_KEY) ?? '[]')); }
+  catch { return []; }
 }
 
 function persist(cats: Category[]): void {
@@ -95,15 +100,8 @@ function setCategories(next: Category[]): void {
 // — sin re-subirlo.
 function applyCategoriesFromServer(value: unknown): void {
   if (!Array.isArray(value)) return;
-  const clean = value
-    .filter((c): c is Category =>
-      !!c && typeof c === 'object'
-      && typeof (c as Category).id === 'string'
-      && typeof (c as Category).name === 'string'
-      && typeof (c as Category).color === 'string')
-    .map((c) => ({ id: c.id, name: c.name, color: c.color }));
-  categories = clean;
-  persist(clean);
+  categories = clean(value);
+  persist(categories);
   notify();
 }
 
@@ -125,9 +123,29 @@ function newId(): string {
 }
 
 // Acceso fuera de React (el sync a /bubbles/sync corre en un efecto y necesita
-// la lista actual sin suscribirse como componente).
+// la lista actual sin suscribirse como componente). Solo las que están en uso.
 export function getCategories(): Category[] {
-  return categories;
+  return categories.filter((c) => !c.archived);
+}
+
+export function getArchivedCategoryById(id: string): Category | null {
+  return categories.find((c) => c.id === id && c.archived) ?? null;
+}
+
+export function setCategoryArchived(id: string, archived: boolean): void {
+  setCategories(categories.map((c) => {
+    if (c.id !== id) return c;
+    const { archived: _a, archivedAt: _at, ...rest } = c;
+    return archived ? { ...rest, archived: true, archivedAt: Date.now() } : rest;
+  }));
+}
+
+/** Agentes que se archivaron junto con la categoría (no los que ya lo estaban de antes). */
+export function archivedWithCategory<T extends { categoryIds?: string[]; archived?: boolean; archivedAt?: number }>(
+  cat: Category, list: T[],
+): T[] {
+  const since = cat.archivedAt ?? 0;
+  return list.filter((b) => b.archived && (b.categoryIds ?? []).includes(cat.id) && (b.archivedAt ?? 0) >= since);
 }
 
 export function subscribeCategories(fn: () => void): () => void {
@@ -136,7 +154,9 @@ export function subscribeCategories(fn: () => void): () => void {
 }
 
 export type UseCategoriesResult = {
+  /** Las que están en uso (sin archivar). */
   categories: Category[];
+  archived: Category[];
   add: (name: string, color: string) => Category;
   update: (id: string, patch: Partial<Omit<Category, 'id'>>) => void;
   remove: (id: string) => void;
@@ -154,7 +174,8 @@ export function useCategories(): UseCategoriesResult {
   }, []);
 
   return {
-    categories,
+    categories: categories.filter((c) => !c.archived),
+    archived: categories.filter((c) => c.archived),
     add: (name: string, color: string) => {
       const cat: Category = { id: newId(), name: name.trim() || 'Categoría', color };
       setCategories([...categories, cat]);
@@ -178,18 +199,31 @@ export function useCategories(): UseCategoriesResult {
       next.splice(from < target ? to + 1 : to, 0, cat!);
       setCategories(next);
     },
-    byId: (id: string | undefined) => {
-      if (!id) return null;
-      return categories.find((c) => c.id === id) ?? null;
-    },
+    byId: getCategoryById,
   };
 }
 
-/** Lectura sincrónica fuera de React (ej. para colorear nodos en un map). */
+/** Lectura sincrónica fuera de React (ej. para colorear nodos en un map). Una archivada no cuenta. */
 export function getCategoryById(id: string | undefined): Category | null {
   if (!id) return null;
-  return categories.find((c) => c.id === id) ?? null;
+  return categories.find((c) => c.id === id && !c.archived) ?? null;
 }
+
+// Operaciones que tocan agentes además de la categoría; las registra App, igual
+// que las de grupo.
+export type CategoryOps = {
+  /** Archiva la categoría y sus agentes sin archivar. */
+  archive: (categoryId: string) => void;
+  /** Desarchiva la categoría y los agentes que se archivaron con ella. */
+  restore: (categoryId: string) => void;
+  /** Agentes sin archivar que tiene la categoría. */
+  activeCount: (categoryId: string) => number;
+};
+
+const NOOP_OPS: CategoryOps = { archive: () => {}, restore: () => {}, activeCount: () => 0 };
+let ops: CategoryOps = NOOP_OPS;
+export function setCategoryOps(next: CategoryOps | null): void { ops = next ?? NOOP_OPS; }
+export function categoryOps(): CategoryOps { return ops; }
 
 /** Posición de la primera categoría del agente en la lista de categorías
  *  (el orden en que el user las creó). Sin categoría → al final. */
