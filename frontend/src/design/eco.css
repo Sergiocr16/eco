@@ -238,7 +238,7 @@ html[data-theme="light"] { --brand: #b5532f; --group: #a35f2b; }
 .eco-seg--md .eco-seg__item { height: var(--h-sm); }
 .eco-seg--icons .eco-seg__item { width: 34px; padding: 0; }
 
-/* Tab de primer nivel: la activa va invertida. */
+/* Tab de primer nivel: la activa va teñida con el acento. */
 .eco-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .eco-tab {
   display: inline-flex; align-items: center; gap: 8px; flex: none;
@@ -248,7 +248,7 @@ html[data-theme="light"] { --brand: #b5532f; --group: #a35f2b; }
   transition: background-color .14s var(--ease), color .14s var(--ease);
 }
 .eco-tab:hover { color: var(--tx); }
-.eco-tab.is-on { background: var(--tx); color: var(--sheet); }
+.eco-tab.is-on { background: color-mix(in srgb, var(--ac) 18%, var(--card)); color: var(--tx); }
 /* Ícono de split del tab abierto: tenue en reposo. */
 .eco-tab__split {
   display: inline-flex; align-items: center; justify-content: center; flex: none;
@@ -257,12 +257,12 @@ html[data-theme="light"] { --brand: #b5532f; --group: #a35f2b; }
   transition: opacity .14s var(--ease), background-color .14s var(--ease);
 }
 .eco-tab__split:hover { opacity: 1; background: color-mix(in srgb, currentColor 14%, transparent); }
-/* Tab comprimido (ancla del split): solo el ícono, en color de acento. */
+/* Tab comprimido (segundo panel del split): solo el ícono, en color de acento. */
 .eco-tab__split.is-on { color: var(--ac); opacity: 1; }
 .eco-tab.is-compact > svg { color: var(--ac); }
 /* Dos paneles abiertos: sus tabs fundidos en una sola píldora. */
-.eco-tabgroup { display: inline-flex; align-items: center; flex: none; border-radius: 999px; background: var(--tx); }
-.eco-tabgroup .eco-tab:first-child { border-radius: 999px 0 0 999px; padding-right: 11px; }
+.eco-tabgroup { display: inline-flex; align-items: center; flex: none; border-radius: 999px; background: color-mix(in srgb, var(--ac) 18%, var(--card)); }
+.eco-tabgroup .eco-tab:first-child { border-radius: 999px 0 0 999px; }
 .eco-tabgroup .eco-tab:last-child {
   border-radius: 0 999px 999px 0;
   box-shadow: inset 1px 0 0 color-mix(in srgb, currentColor 24%, transparent);
@@ -740,5 +740,6 @@ select.eco-field { padding-right: 32px; }
 
 /* Reordenar agentes arrastrando: una línea marca dónde va a caer. */
 .eco-agent-row[draggable="true"], .eco-agent-tile[draggable="true"] { -webkit-user-drag: element; }
-.eco-agent-row.is-drop-before, .eco-agent-tile.is-drop-before { box-shadow: 0 -2px 0 0 var(--accent); }
-.eco-agent-row.is-drop-after, .eco-agent-tile.is-drop-after { box-shadow: 0 2px 0 0 var(--accent); }
+.eco-agent-row.is-drop-before, .eco-agent-tile.is-drop-before, .eco-groupsec.is-drop-before { box-shadow: 0 -2px 0 0 var(--ac); }
+.eco-agent-row.is-drop-after, .eco-agent-tile.is-drop-after, .eco-groupsec.is-drop-after { box-shadow: 0 2px 0 0 var(--ac); }
+.eco-sidebar__grouprow[draggable="true"] { -webkit-user-drag: element; cursor: grab; }

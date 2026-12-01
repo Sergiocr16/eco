@@ -18,7 +18,7 @@ import { useDashboardFocus } from './hooks/useDashboardFocus';
 import { usePtyBusyTracker } from './hooks/usePtyBusyNotifier';
 import { useEcoSocket } from './hooks/useEcoSocket';
 import { useWorkspaces } from './hooks/useWorkspaces';
-import { emit as ecoEmit } from './lib/eco-bus';
+import { emit as ecoEmit, on as ecoOn } from './lib/eco-bus';
 import { queueBrowserOpen, noteBrowserActivity } from './lib/browser-pending';
 import { hydrateDocs, startUserDocListeners } from './lib/user-sync';
 import { archivedWithCategory, getArchivedCategoryById, getCategoryById, hydrateCategories, setCategoryArchived, setCategoryOps } from './hooks/useCategories';
@@ -207,6 +207,17 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   // acá, esta ventana NO renderiza su AgentDetail — su click va a enfocar la
   // ventana. La verdad la tiene el main process (sabe qué ventanas existen).
   const [detachedIds, setDetachedIds] = useState<Set<string>>(() => new Set());
+  // Bubbles cuyo navegador maneja un agente sin que el usuario las tenga abiertas: quedan
+  // montadas y con tamaño real, pero invisibles. Con display:none el webview mide 0 y no se
+  // puede clickear ni capturar.
+  const [agentBrowserIds, setAgentBrowserIds] = useState<Set<string>>(() => new Set());
+  // Cada operación del agente la mantiene operable aunque el usuario se vaya a otra bubble.
+  useEffect(() => {
+    if (!window.electronAPI) return;
+    return ecoOn('eco:browser_activity', ({ bubbleId }) => {
+      setAgentBrowserIds((prev) => prev.has(bubbleId) ? prev : new Set(prev).add(bubbleId));
+    });
+  }, []);
   const [wsPickerForBubble, setWsPickerForBubble] = useState<string | null>(null);
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   // Razón por la cual pedimos confirmación antes de cerrar — afecta el mensaje
@@ -336,16 +347,17 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
           case 'open_browser':
             // Solo Electron tiene webviews que el main pueda controlar. Los
             // demás clientes muestran esa misma pestaña por el espejo.
+            // Nunca se trae la bubble al frente: el usuario puede estar en otra.
             if (!window.electronAPI) {
-              handleOpenAgent(action.id);
               queueBrowserOpen(action.id);
               noteBrowserActivity(action.id);
               ecoEmit('eco:switch_tab', { tab: 'browser', bubbleId: action.id });
               return;
             }
-            handleOpenAgent(action.id);
             // Si vive en otra ventana, esa lo resuelve (SoloBubbleShell).
             if (detachedIds.has(action.id)) return;
+            setVisitedBubbleIds((prev) => prev.includes(action.id) ? prev : [...prev, action.id]);
+            setAgentBrowserIds((prev) => prev.has(action.id) ? prev : new Set(prev).add(action.id));
             queueBrowserOpen(action.id, action.url);
             ecoEmit('eco:switch_tab', { tab: 'browser', bubbleId: action.id });
             if (action.url) ecoEmit('eco:browser_navigate', { bubbleId: action.id, url: action.url });
@@ -852,11 +864,14 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
                   // (su AgentDetail vive en la otra ventana, único cliente del PTY).
                   if (detachedIds.has(id)) return null;
                   const isActive = id === detailBubbleId && screen === 'detail';
+                  const background = !isActive && agentBrowserIds.has(id);
                   return (
-                    <div key={id} className="eco-screen-in" style={{
+                    <div key={id} className={background ? undefined : 'eco-screen-in'} inert={background}
+                      aria-hidden={background || undefined} style={{
                       position: 'absolute', inset: 0,
-                      display: isActive ? 'flex' : 'none',
+                      display: isActive || background ? 'flex' : 'none',
                       flexDirection: 'column',
+                      ...(background ? { opacity: 0, pointerEvents: 'none', zIndex: -1 } : null),
                     }}>
                       <AgentDetail
                         bubble={b}

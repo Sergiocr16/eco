@@ -25,6 +25,7 @@ import {
 import { apiFetch } from '@/lib/api';
 import { on as ecoOn, emit as ecoEmit } from '@/lib/eco-bus';
 import { useWorkspaceServerDefaults } from '@/hooks/useWorkspaceServerDefaults';
+import { usePickServerCommand, useServerCommands } from '@/hooks/useServerCommands';
 import { writeToBubblePty } from '@/lib/pty-bridge';
 import { useT } from '@/hooks/useI18n';
 import { useIsPhone, isPhoneNow } from '@/hooks/useMediaQuery';
@@ -111,10 +112,13 @@ export function ServerPanel({ bubbleId, workspace, visible }: { bubbleId: string
     try { window.localStorage.setItem(RESTART_MODE_KEY, v); } catch { /* noop */ }
   };
 
-  // Comandos definidos por el admin en la config del workspace. Read-only acá.
-  const cmdMain = wsDefaults.defaults.main;
-  const cmdFrontend = wsDefaults.defaults.frontend;
-  const cmdBackend = wsDefaults.defaults.backend;
+  // Comandos definidos por el admin en la config del workspace. Acá no se editan: si hay
+  // más de una línea por rol, la bubble elige cuál usa.
+  const { commands, options: cmdOptions } = useServerCommands(workspace, bubbleId);
+  const pickCommand = usePickServerCommand(bubbleId);
+  const cmdMain = commands.main;
+  const cmdFrontend = commands.frontend;
+  const cmdBackend = commands.backend;
   function cmdFor(role: SlotRole): string {
     if (role === 'main') return cmdMain;
     if (role === 'frontend') return cmdFrontend;
@@ -127,6 +131,7 @@ export function ServerPanel({ bubbleId, workspace, visible }: { bubbleId: string
     frontend: initSlot(),
     backend: initSlot(),
   });
+  const slotLive = (role: SlotRole) => slots[role].status === 'running' || slots[role].status === 'starting';
   // Ref espejo de slots para leer el estado actual desde callbacks async sin
   // capturarlo en clausuras viejas.
   const slotsRef = useRef(slots);
@@ -382,11 +387,14 @@ export function ServerPanel({ bubbleId, workspace, visible }: { bubbleId: string
               <>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
                   {!dual ? (
-                    <ReadonlyCmd label={tr('server.cmd.main_label')} value={cmdMain}/>
+                    <ReadonlyCmd label={tr('server.cmd.main_label')} value={cmdMain} options={cmdOptions.main}
+                      locked={slotLive('main')} onPick={(c) => pickCommand('main', c)}/>
                   ) : (
                     <>
-                      <ReadonlyCmd label="Frontend" value={cmdFrontend}/>
-                      <ReadonlyCmd label="Backend" value={cmdBackend}/>
+                      <ReadonlyCmd label="Frontend" value={cmdFrontend} options={cmdOptions.frontend}
+                        locked={slotLive('frontend')} onPick={(c) => pickCommand('frontend', c)}/>
+                      <ReadonlyCmd label="Backend" value={cmdBackend} options={cmdOptions.backend}
+                        locked={slotLive('backend')} onPick={(c) => pickCommand('backend', c)}/>
                     </>
                   )}
                 </div>
@@ -556,8 +564,41 @@ export function ServerPanel({ bubbleId, workspace, visible }: { bubbleId: string
   );
 }
 
-function ReadonlyCmd({ label, value }: { label: string; value: string }) {
+// Con una sola línea se muestra tal cual; con varias, un selector. `locked`: el server de ese
+// rol está vivo y reiniciar repite su comando, así que el cambio se hace con el server detenido.
+function ReadonlyCmd({ label, value, options, locked, onPick }: {
+  label: string; value: string; options: string[]; locked: boolean; onPick: (command: string) => void;
+}) {
   const t = useTokens();
+  const tr = useT();
+  if (options.length > 1) {
+    return (
+      <div className="eco-inset" style={{ flex: '1 1 260px', minWidth: 0, padding: '12px 16px' }}>
+        <div className="eco-hstack" style={{ marginBottom: 8 }}>
+          <span className="eco-eyebrow eco-grow">{label}</span>
+          <span className="eco-num">{tr('server.cmd.options', { n: options.length })}</span>
+        </div>
+        <div role="radiogroup" aria-label={tr('server.cmd.pick')} className="eco-vstack" style={{ gap: 6 }}>
+          {options.map((c) => {
+            const selected = c === value;
+            return (
+              <button key={c} type="button" role="radio" aria-checked={selected}
+                disabled={locked && !selected} onClick={() => { if (!selected) onPick(c); }}
+                className="eco-mono"
+                style={{
+                  padding: '9px 12px', borderRadius: 12, textAlign: 'left', fontSize: 13,
+                  border: `1px solid ${selected ? t.accentLine : 'transparent'}`,
+                  background: selected ? t.accentSoft : t.card,
+                  color: selected ? t.text0 : t.text1, overflowWrap: 'anywhere',
+                  cursor: locked ? 'default' : 'pointer', opacity: locked && !selected ? 0.5 : 1,
+                }}>{c}</button>
+            );
+          })}
+        </div>
+        {locked && <div className="eco-sub" style={{ marginTop: 8 }}>{tr('server.cmd.locked')}</div>}
+      </div>
+    );
+  }
   return (
     <div className="eco-inset" style={{ flex: '1 1 260px', minWidth: 0, padding: '12px 16px' }}>
       <div className="eco-eyebrow" style={{ marginBottom: 6 }}>{label}</div>

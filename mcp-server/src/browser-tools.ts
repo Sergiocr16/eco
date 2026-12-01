@@ -60,8 +60,8 @@ function clip(s: string, max: number): string {
 
 const browserOpenTool = defineTool(
   'browser_open',
-  'Muestra el navegador de la bubble en Eco (abre la bubble y su tab Navegador, el usuario lo ve en vivo) y, con url, navega ahí ' +
-  'esperando la carga. Es el primer paso antes de las demás tools browser_*; también sirve para traerlo al frente si quedó oculto. ' +
+  'Prepara el navegador de la bubble en Eco (su tab Navegador; el usuario lo ve en vivo si tiene esa bubble abierta) y, con url, navega ahí ' +
+  'esperando la carga. Es el primer paso antes de las demás tools browser_*; trabaja en segundo plano: no cambia la bubble que el usuario tiene a la vista (para mostrársela, focus_bubble). ' +
   'Devuelve URL, título, pestañas y el cursor de consola/red.',
   z.object({
     bubble_id: BubbleId,

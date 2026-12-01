@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch } from '@/lib/api';
 import { emit as ecoEmit, on as ecoOn } from '@/lib/eco-bus';
 import { useWorkspaceServerDefaults } from '@/hooks/useWorkspaceServerDefaults';
+import { useServerCommands } from '@/hooks/useServerCommands';
 
 export type DevRoleName = 'main' | 'frontend' | 'backend';
 export type DevRoleState = { status: string; url: string };
@@ -72,6 +73,7 @@ function waitForRunning(bubbleId: string, role: DevRoleName): Promise<boolean> {
 // workspace, sin depender de que el ServerPanel esté montado.
 export function useDevServerControl(bubbleId: string, workspace: string) {
   const { defaults, hasAny } = useWorkspaceServerDefaults(workspace);
+  const { commands } = useServerCommands(workspace, bubbleId);
   const roles = useBubbleDevServers(bubbleId);
   const [busy, setBusy] = useState<DevAction | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -100,7 +102,7 @@ export function useDevServerControl(bubbleId: string, workspace: string) {
           if (isLive(roles[role]?.status)) continue;
           const ready = role === 'backend' && configured.includes('frontend')
             ? waitForRunning(bubbleId, 'backend') : null;
-          await postDev('/dev/start', { workspace, bubbleId, command: defaults[role], role });
+          await postDev('/dev/start', { workspace, bubbleId, command: commands[role], role });
           if (ready) await ready;
         }
       } else {
@@ -118,7 +120,7 @@ export function useDevServerControl(bubbleId: string, workspace: string) {
       inFlight.current = false;
       setBusy(null);
     }
-  }, [bubbleId, workspace, defaults, configured.join(','), roles]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bubbleId, workspace, commands, configured.join(','), roles]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { configured: hasAny && configured.length > 0, status, roles, busy, error, run };
 }
