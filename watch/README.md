@@ -4,6 +4,14 @@ App nativa de watchOS (SwiftUI, solo reloj, sin app de iPhone) que muestra el
 estado de los agentes de Eco navegando por niveles como el grafo del
 escritorio, y permite dictarle a un agente que espera tu turno.
 
+## Pantallas
+
+- **Niveles** (`TreeGraph.swift`): Eco → proyectos → grupos → agentes en un árbol vertical (tronco central, dos columnas) que se recorre con la corona. Mismos íconos que el grafo del escritorio (`GraphGlyphs.swift`): capas con el color de cada proyecto (`tone`, mismo hash que `AgentGraph/palette.ts`), rombos para grupos, iniciales del agente con el color de su primera categoría. Lo que te espera va primero y brilla en azul.
+- **Agente** (`AgentViews.swift`): estado, botones Escuchar y Dictar arriba, y el último mensaje debajo para leerlo con la corona. El último mensaje aparece también si el agente no tiene la terminal abierta (el backend lo lee del worktree propio de la burbuja).
+- **Confirmar**: el texto dictado se revisa antes de enviarse; el reloj espera la confirmación de entrega.
+- **Opciones** (al final de la pantalla principal): leer respuestas en voz alta, voz por idioma y cerrar sesión.
+- La opción de Eco que publica para el reloj solo existe en Mac.
+
 ## Cómo llega la información
 
 El reloj no puede hablar con el backend local (watchOS no tiene Tailscale), así
@@ -43,5 +51,18 @@ xcodebuild -project watch/EcoWatch.xcodeproj -scheme EcoWatch -sdk watchsimulato
 xcrun simctl install <udid> watch/build/Build/Products/Debug-watchsimulator/Eco.app
 xcrun simctl launch <udid> com.aditum.eco.watch -EcoDemo
 ```
+
+Para abrir una pantalla directo (capturas): `-EcoPath "p:aditum-jh,g:g1@aditum-jh,a:b1,c:b1=texto"` (proyecto, grupo, agente, confirmar; `v:x` = voces) y `-EcoSending` para ver el estado "Enviando". Solo Debug.
+
+Instalar en un reloj real sin depurador (más rápido que ⌘R la primera vez, que copia los símbolos del reloj):
+
+```sh
+xcodebuild -project watch/EcoWatch.xcodeproj -scheme EcoWatch -configuration Debug \
+  -destination "id=<udid del reloj>" -derivedDataPath watch/build -allowProvisioningUpdates build
+xcrun devicectl device install app --device <udid del reloj> watch/build/Build/Products/Debug-watchos/Eco.app
+xcrun devicectl device process launch --device <udid del reloj> com.aditum.eco.watch
+```
+
+El reloj aparece en Xcode recién cuando está en la misma red Wi-Fi que la Mac, desbloqueado y con el iPhone emparejado conectado; después se activa en el reloj Settings → Privacy & Security → Developer Mode.
 
 El proyecto usa carpetas sincronizadas (Xcode 16+): un `.swift` nuevo en `EcoWatch/` entra solo al target.

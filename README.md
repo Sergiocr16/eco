@@ -107,6 +107,7 @@ Eco runs on two planes. The **local plane** does all the heavy lifting and never
 - **Mobile + tablet** — the whole UI adapts to a phone: bottom navigation, single-pane splits, 44pt touch targets, and a terminal with its own touch scrolling plus a key row for `Esc` / `Tab` / `Ctrl+C` / arrows that the iOS keyboard lacks. Tablets keep the desktop layout (side rail, dock, node graph) with mobile-sized controls.
 - **Installable as an app (PWA)** — from the phone browser, *Share → Add to Home Screen*. Eco gets its own icon and opens full-screen with no browser chrome.
 - **Remote access from the desktop app** — a toggle in Settings → Integrations publishes Eco on your tailnet at `https://<machine>.ts.net`. Off by default; once enabled it republishes itself every time you open Eco. Only your tailnet can reach it — it is never exposed to the internet. (`npm run serve:web` still exists as the development path: a standalone backend serving `frontend/dist`.) Dev-server previews are exposed per-port over the tailnet too.
+- **Apple Watch (macOS only)** — a native watchOS app to follow your agents from the wrist: browse projects → groups → agents with the Digital Crown, see each agent's state and last message, dictate a prompt to an agent that is waiting for you, and optionally hear replies read aloud. It talks to Eco through Firestore, so it works anywhere with no tailnet.
 - **Admin console** — manage users (create / role / enable-disable / password reset) and watch who is working on which bubble, plus an append-only audit log. Server commands + favorite base branches are defined **by the admin per workspace**; members only start/stop.
 - **Obsidian integration** — save the current bubble as a `.md` note in your vault.
 - **Onboarding wizard** — multi-step setup on first run (language, theme, Claude auth, GitHub, workspace, Obsidian).
@@ -269,6 +270,7 @@ eco/
 ├── frontend/                  ← Vite + React + TS + Motion + Tailwind v4 (Firebase client SDK)
 ├── electron/                  ← Electron 44 wrapper + electron-builder.config.cjs
 ├── mcp-server/                ← standalone MCP stdio server (create/list bubbles from Claude Code or Codex)
+├── watch/                     ← native watchOS app (SwiftUI, watch-only); see watch/README.md
 ├── .github/workflows/         ← release-win.yml (tag-driven NSIS build + GitHub Release for auto-update)
 │
 ├── firestore.rules            ← Firestore Security Rules (the authorization boundary)
@@ -367,6 +369,14 @@ With remote access on, the same URL works from an iPhone or an iPad. The layout 
 The terminal is the interesting part. Touch scrolling is implemented in Eco (xterm v6 does not ship it), and a key row under the terminal sends `Esc`, `Tab`, `Shift+Tab`, `Ctrl+C`, arrows and `Enter` — none of which exist on the iOS keyboard — plus `A−`/`A+` for font size. **Rotate to landscape for terminal work**: portrait fits about 54 columns and the agent CLIs assume 80.
 
 *Share → Add to Home Screen* installs it as a PWA: own icon, full screen, no browser bar. Expect to sign in once more the first time, because iOS gives an installed web app its own storage container separate from Safari; after that the session actually lasts longer than in the browser.
+
+### On the Apple Watch
+
+macOS only. In Settings → General turn on **Apple Watch** (publishes your agents' state) and, if you want to dictate, **Allow sending from the watch**. Both are per device and off by default; on Windows the option does not appear.
+
+The watch app navigates like the graph: Eco → projects → groups → agents, laid out as a vertical tree you scroll with the Digital Crown, with the same icons and project colors as the desktop graph. Whatever is waiting for you sorts first and glows blue. An agent's screen shows its state and last message (also for agents whose terminal is closed), a **Listen** button, and **Dictate** — the text is confirmed on the watch, typed into the agent's terminal by Eco, and the watch buzzes when the agent answers. Reading replies aloud is optional (Options → Read replies), with a voice per language in Options → Voice.
+
+The watch has no Tailscale, so everything goes through Firestore with your Eco account: the desktop app publishes a summary to `watch/{uid}` and delivers the dictations the watch leaves in `watch/{uid}/commands`. Dictation only reaches agents that are waiting for input, never a permission prompt. Build and install instructions: [`watch/README.md`](./watch/README.md).
 
 ### Onboarding
 
@@ -475,6 +485,7 @@ Run the backend security suite with `npm run test:security` and the Firestore ru
 - **Server mode (remote web via Tailscale)** — `npm run serve:web` serves the built app over HTTPS on the tailnet; dev-server previews exposed per-port
 - **Windows x64 packaging** — NSIS `.exe` installer + portable build; OS-dependent backend primitives abstracted in `backend/src/platform.ts`; per-target prebuild filters. See [CLAUDE.md Appendix E](./CLAUDE.md#windows)
 - Linux AppImage build target (experimental)
+- **Apple Watch app** (macOS) — agent tree with the Digital Crown, last message, dictation through Firestore, optional read-aloud with a voice per language
 
 ### Pending
 
