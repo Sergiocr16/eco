@@ -140,6 +140,15 @@ service cloud.firestore {
           allow read, write: if isSignedIn() && request.auth.uid == uid;
         }
       }
+
+      // Audio pregenerado de la última respuesta de cada agente (lo escribe la app
+      // de escritorio, lo lee el reloj).
+      match /audio/{bubbleId} {
+        allow read, write: if isSignedIn() && request.auth.uid == uid;
+        match /parts/{partId} {
+          allow read, write: if isSignedIn() && request.auth.uid == uid;
+        }
+      }
     }
 
     // --- auditLog: append-only; el dueño crea, nadie edita/borra, el admin lee ---

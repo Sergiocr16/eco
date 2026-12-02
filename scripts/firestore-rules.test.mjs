@@ -180,6 +180,13 @@ await test('watch/speech: el dueño pide en pending y escribe los tramos; otro n
   await assertFails(setDoc(doc(bob, 'watch', 'alice', 'speech', 's4'), req));
 });
 
+await test('watch/audio: solo el dueño escribe y lee el audio pregenerado', async () => {
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'audio', 'b1'), { lastAt: 'x', voice: 'v', status: 'done', parts: 1, createdAt: Date.now() }));
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'audio', 'b1', 'parts', '0'), { audio: 'AAAA' }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'audio', 'b1')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'audio', 'b1', 'parts', '0')));
+});
+
 await env.cleanup();
 console.log(`\n${passed} tests OK`);
 assert.ok(passed >= 14);

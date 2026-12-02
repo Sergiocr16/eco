@@ -5,7 +5,7 @@ import { useT } from '@/hooks/useI18n';
 import { useWatchTts } from '@/hooks/useWatchTts';
 import { apiFetch } from '@/lib/api';
 import { translateBackendError } from '@/lib/backend-errors';
-import { WATCH_DEFAULT_VOICE } from '@/hooks/useWatchSpeech';
+import { WATCH_DEFAULT_VOICE } from '@/lib/watch-tts';
 
 // Servidor de texto a voz con el que la Mac genera lo que el reloj lee en voz
 // alta. El reloj no llega a la tailnet: pide el audio por Firestore.

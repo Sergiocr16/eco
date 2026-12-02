@@ -3,6 +3,7 @@ import { doc, setDoc } from 'firebase/firestore';
 import { apiFetch } from '@/lib/api';
 import { getDb, getEcoAuth } from '@/lib/firebase';
 import { useWatchFlag, watchBridgeSupported } from '@/lib/watch-prefs';
+import { prefetchReplies } from '@/lib/watch-audio-prefetch';
 
 // Publica en Firestore (`watch/{uid}`) el estado de los agentes para la app del
 // Apple Watch. El reloj no puede llegar al backend local (no hay Tailscale en
@@ -36,6 +37,7 @@ export function useWatchPublisher(): void {
         if (!r.ok) { console.warn('[watch] /watch/summary respondió', r.status); return; }
         const data = await r.json() as { agents?: unknown[]; groups?: unknown[] };
         const json = JSON.stringify({ agents: data.agents ?? [], groups: data.groups ?? [] });
+        if (!stopped) prefetchReplies(uid, data.agents ?? []);
         const now = Date.now();
         if (stopped || (json === lastJson && now - lastWrite < HEARTBEAT_MS)) return;
         await setDoc(doc(getDb(), 'watch', uid), { ownerId: uid, json, updatedAt: now });

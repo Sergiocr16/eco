@@ -128,12 +128,25 @@ struct FirebaseClient: Sendable {
         return name
     }
 
-    func speechStatus(_ s: Session, name: String) async throws -> (status: String, parts: Int, error: String?) {
+    struct SpeechStatus: Sendable {
+        let status: String
+        let parts: Int
+        let error: String?
+        let lastAt: String?
+        let voice: String?
+    }
+
+    // Sirve para los pedidos (`speech/{id}`) y para el audio pregenerado (`audio/{bubbleId}`).
+    func speechStatus(_ s: Session, name: String) async throws -> SpeechStatus {
         let json = try await send(url: URL(string: "https://firestore.googleapis.com/v1/\(name)")!, method: "GET", token: s.idToken)
         let fields = json["fields"] as? [String: Any] ?? [:]
-        return ((fields["status"] as? [String: Any])?["stringValue"] as? String ?? "pending",
-                Int(number(fields["parts"])),
-                (fields["error"] as? [String: Any])?["stringValue"] as? String)
+        let text = { (key: String) in (fields[key] as? [String: Any])?["stringValue"] as? String }
+        return SpeechStatus(status: text("status") ?? "pending", parts: Int(number(fields["parts"])),
+                            error: text("error"), lastAt: text("lastAt"), voice: text("voice"))
+    }
+
+    func audioDocName(_ s: Session, bubbleId: String) -> String {
+        "projects/\(config.projectId)/databases/(default)/documents/watch/\(s.uid)/audio/\(bubbleId)"
     }
 
     func speechPart(_ s: Session, name: String, index: Int) async throws -> Data {

@@ -8,7 +8,7 @@ import Observation
 @MainActor
 @Observable
 final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
-    typealias ServerSpeech = @MainActor (_ text: String, _ voice: String) -> AsyncThrowingStream<Data, Error>
+    typealias ServerSpeech = @MainActor (_ text: String, _ voice: String, _ id: String) -> AsyncThrowingStream<Data, Error>
 
     private let synth = AVSpeechSynthesizer()
     private(set) var speakingId: String?
@@ -88,7 +88,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         streamTask = Task { [weak self] in
             var got: [Data] = []
             do {
-                for try await part in serverSpeech(clean, voice) {
+                for try await part in serverSpeech(clean, voice, id) {
                     guard let self, self.speakingId == id else { return }
                     got.append(part)
                     self.queue.append(part)
@@ -156,7 +156,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         UserDefaults.standard.set(choice, forKey: "voice.\(lang)")
     }
 
-    private static func serverVoice(for lang: String) -> String? {
+    static func serverVoice(for lang: String) -> String? {
         let c = choice(for: lang)
         return c.hasPrefix(serverPrefix) ? String(c.dropFirst(serverPrefix.count)) : nil
     }

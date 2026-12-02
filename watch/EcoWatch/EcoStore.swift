@@ -22,6 +22,8 @@ final class EcoStore {
     var viewing: String? {
         didSet { if viewing != nil, viewing != oldValue { Task { await refresh() } } }
     }
+    @ObservationIgnored private var preloaded: [String: (lastAt: String, voice: String, parts: [Data])] = [:]
+    @ObservationIgnored private var preloadOrder: [String] = []
     let speaker = Speaker()
     var readAloud: Bool = UserDefaults.standard.bool(forKey: "readAloud") {
         didSet { UserDefaults.standard.set(readAloud, forKey: "readAloud") }
@@ -48,7 +50,7 @@ final class EcoStore {
         demo = false
         #endif
         client = FirebaseConfig.current.map { FirebaseClient(config: $0) }
-        defer { speaker.serverSpeech = { [unowned self] text, voice in self.serverSpeech(text, voice: voice) } }
+        defer { speaker.serverSpeech = { [unowned self] text, voice, id in self.serverSpeech(text, voice: voice, agentId: id) } }
         #if DEBUG
         if demo {
             phase = .ready
@@ -116,6 +118,7 @@ final class EcoStore {
             publishedAt = at
             lastError = nil
             checkReplies()
+            if let viewing { await preloadAudio(viewing) }
         } catch FirebaseError.notFound {
             summary = .empty
             publishedAt = nil
@@ -171,39 +174,77 @@ final class EcoStore {
 
     func isAwaiting(_ id: String) -> Bool { awaiting[id] != nil }
 
-    // Audio de la voz del servidor por tramos, en orden, a medida que la Mac los genera.
-    func serverSpeech(_ text: String, voice: String) -> AsyncThrowingStream<Data, Error> {
+    // Audio de la voz del servidor por tramos, en orden. Primero el que la Mac ya
+    // pregeneró para la última respuesta del agente; si no está, se pide.
+    func serverSpeech(_ text: String, voice: String, agentId: String) -> AsyncThrowingStream<Data, Error> {
         AsyncThrowingStream { cont in
             let task = Task { @MainActor in
-                var name: String?
+                var requested: String?
                 do {
                     guard !demo, let client else { throw SpeechError.unavailable }
-                    let created = try await client.createSpeech(try await validSession(), text: String(text.prefix(2000)), voice: voice)
-                    name = created
-                    let started = Date()
-                    var next = 0
-                    while true {
-                        let st = try await client.speechStatus(try await validSession(), name: created)
-                        while next < st.parts {
-                            cont.yield(try await client.speechPart(try await validSession(), name: created, index: next))
-                            next += 1
-                        }
-                        if st.status == "failed" || st.status == "expired" { throw SpeechError.failed(st.error) }
-                        if st.status == "done" { break }
-                        let waited = Date().timeIntervalSince(started)
-                        if (next == 0 && waited > Self.speechFirstPartTimeout) || waited > Self.speechMaxDuration { throw SpeechError.timeout }
-                        try await Task.sleep(for: .milliseconds(600))
+                    let lastAt = summary.agent(agentId)?.lastAt
+                    if let lastAt, let pre = preloaded[agentId], pre.lastAt == lastAt, pre.voice == voice {
+                        for part in pre.parts { cont.yield(part) }
+                        cont.finish()
+                        return
+                    }
+                    let audioName = client.audioDocName(try await validSession(), bubbleId: agentId)
+                    if let lastAt, let st = try? await client.speechStatus(try await validSession(), name: audioName),
+                       st.lastAt == lastAt, st.voice == voice, st.status == "working" || st.status == "done" {
+                        try await streamParts(name: audioName, client: client, into: cont)
+                    } else {
+                        let created = try await client.createSpeech(try await validSession(), text: String(text.prefix(2000)), voice: voice)
+                        requested = created
+                        try await streamParts(name: created, client: client, into: cont)
                     }
                     cont.finish()
                 } catch {
                     // Dejaste de escuchar o no llegó a tiempo: la Mac no sigue generando el resto.
-                    if let name, let client, let s = try? await validSession() {
-                        if Task.isCancelled || error is SpeechError { await client.cancelSpeech(s, name: name) }
+                    if let requested, let client, let s = try? await validSession() {
+                        if Task.isCancelled || error is SpeechError { await client.cancelSpeech(s, name: requested) }
                     }
                     cont.finish(throwing: error)
                 }
             }
             cont.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func streamParts(name: String, client: FirebaseClient,
+                             into cont: AsyncThrowingStream<Data, Error>.Continuation) async throws {
+        let started = Date()
+        var next = 0
+        while true {
+            let st = try await client.speechStatus(try await validSession(), name: name)
+            while next < st.parts {
+                cont.yield(try await client.speechPart(try await validSession(), name: name, index: next))
+                next += 1
+            }
+            if st.status == "failed" || st.status == "expired" { throw SpeechError.failed(st.error) }
+            if st.status == "done" { return }
+            let waited = Date().timeIntervalSince(started)
+            if (next == 0 && waited > Self.speechFirstPartTimeout) || waited > Self.speechMaxDuration { throw SpeechError.timeout }
+            try await Task.sleep(for: .milliseconds(600))
+        }
+    }
+
+    // Al abrir un agente se baja el audio que la Mac ya generó: Escuchar suena al instante.
+    private func preloadAudio(_ agentId: String) async {
+        guard !demo, let client, let agent = summary.agent(agentId), agent.state != .working,
+              let lastAt = agent.lastAt, let voice = Speaker.serverVoice(for: "es") else { return }
+        if let pre = preloaded[agentId], pre.lastAt == lastAt, pre.voice == voice { return }
+        do {
+            let name = client.audioDocName(try await validSession(), bubbleId: agentId)
+            let st = try await client.speechStatus(try await validSession(), name: name)
+            guard st.status == "done", st.lastAt == lastAt, st.voice == voice, st.parts > 0 else { return }
+            var parts: [Data] = []
+            for i in 0..<st.parts { parts.append(try await client.speechPart(try await validSession(), name: name, index: i)) }
+            preloaded[agentId] = (lastAt, voice, parts)
+            preloadOrder.removeAll { $0 == agentId }
+            preloadOrder.append(agentId)
+            while preloadOrder.count > 3 { preloaded[preloadOrder.removeFirst()] = nil }
+        } catch {
+            // Sin audio pregenerado todavía: Escuchar lo pide en el momento.
         }
     }
 
