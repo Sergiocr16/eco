@@ -9,7 +9,7 @@ import {
   IconSettings, IconKey, IconFolder, IconFolderOpen, IconShield, IconLayers,
   IconInfo, IconCheck, IconCpu, IconTerminal, IconGlobe, IconAlert,
   IconCommand, IconBolt, IconLock, IconTrash, IconArchive, IconPlus, IconMinus, IconX, IconBranch, IconGithub, IconSearch, IconFile, IconExt, IconEdit, IconChevR, type IconProps,
-  IconGroup,
+  IconGroup, IconClock,
 } from '@/design/icons';
 import { EcoMark } from '@/design/EcoMark';
 import { useWorkspaces } from '@/hooks/useWorkspaces';
@@ -25,6 +25,7 @@ import { useObsidian, pickVaultFolder } from '@/hooks/useObsidian';
 import { useMcpConfig } from '@/hooks/useMcpConfig';
 import { useTailnet } from '@/hooks/useTailnet';
 import { useNoSleep } from '@/hooks/useNoSleep';
+import { setWatchFlag, useWatchFlag, watchBridgeSupported } from '@/lib/watch-prefs';
 import { categoryOps, useCategories, CATEGORY_PALETTE, type Category } from '@/hooks/useCategories';
 import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useWorkspaceConfig, saveWorkspaceConfig } from '@/lib/workspace-config';
@@ -147,6 +148,7 @@ function SectionGeneral() {
         />
         {isAdmin && <GeneralToggleRow icon={IconLayers} title={tr('settings.general.menubar')} storageKey="eco.menubar" defaultOn/>}
         <NoSleepRow/>
+        <WatchPublishRow/>
         <Row
           icon={IconFolder}
           title={tr('settings.general.default_folder')}
@@ -189,6 +191,30 @@ function NoSleepRow() {
       control={
         <Toggle on={status.enabled} disabled={saving} onChange={(v) => { void setEnabled(v); }}/>
       }/>
+  );
+}
+
+// Por dispositivo: solo la app de escritorio conoce el estado vivo de los agentes.
+function WatchPublishRow() {
+  const tr = useT();
+  const publish = useWatchFlag('publish');
+  const commands = useWatchFlag('commands');
+  if (!watchBridgeSupported()) return null;
+  return (
+    <>
+      <Row
+        icon={IconClock}
+        title={tr('settings.general.watch')}
+        desc={tr('settings.general.watch_desc')}
+        control={<Toggle on={publish} onChange={(v) => setWatchFlag('publish', v)}/>}/>
+      {publish && (
+        <Row
+          icon={IconTerminal}
+          title={tr('settings.general.watch_send')}
+          desc={tr('settings.general.watch_send_desc')}
+          control={<Toggle on={commands} onChange={(v) => setWatchFlag('commands', v)}/>}/>
+      )}
+    </>
   );
 }
 

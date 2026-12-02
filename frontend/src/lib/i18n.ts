@@ -942,6 +942,10 @@ const DICT = {
     en: 'Shows a system notification when the agent PTY goes idle after processing. Only fires when the Eco window is not visible (you’re in another app).',
   },
   'settings.general.menubar': { es: 'Mantener Eco en la barra de menú', en: 'Keep Eco in the menu bar' },
+  'settings.general.watch': { es: 'Apple Watch', en: 'Apple Watch' },
+  'settings.general.watch_desc': { es: 'Publica el estado de tus agentes para la app de Eco en el reloj. Solo nombres, proyecto, estado y el último mensaje.', en: 'Publishes your agents\' state for the Eco app on your watch. Only names, project, state and the last message.' },
+  'settings.general.watch_send': { es: 'Permitir enviar desde el reloj', en: 'Allow sending from the watch' },
+  'settings.general.watch_send_desc': { es: 'Lo que dictes en el reloj se escribe en la terminal del agente, solo cuando espera tu turno. Cada envío queda en la bitácora.', en: 'What you dictate on the watch is typed into the agent terminal, only when it is waiting for you. Every send is logged.' },
   'settings.general.nosleep': { es: 'Evitar que la Mac duerma', en: 'Prevent this Mac from sleeping' },
   'settings.general.nosleep_desc': {
     es: 'Mantiene la Mac despierta aunque cierres la tapa. Pide contraseña de administrador al cambiarlo.',

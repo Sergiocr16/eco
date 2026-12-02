@@ -152,6 +152,23 @@ await test('workspaceConfig: solo el dueño escribe, admin lee', async () => {
   await assertSucceeds(getDoc(doc(boss, 'workspaceConfig', 'alice', 'machines', 'mac1')));
 });
 
+await test('watch: solo el dueño lee y escribe su resumen', async () => {
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice'), { ownerId: 'alice', json: '{}', updatedAt: Date.now() }));
+  await assertSucceeds(getDoc(doc(alice, 'watch', 'alice')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice'), { ownerId: 'bob', json: '{}', updatedAt: Date.now() }));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'watch', 'alice')));
+});
+
+await test('watch/commands: el dueño crea pending; otro no lee ni crea', async () => {
+  const cmd = { bubbleId: 'b1', text: 'hola', createdAt: Date.now(), status: 'pending' };
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c1'), cmd));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c2'), { ...cmd, status: 'delivered' }));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c3'), { ...cmd, text: 'x'.repeat(4001) }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'commands', 'c1')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice', 'commands', 'c4'), cmd));
+});
+
 await env.cleanup();
 console.log(`\n${passed} tests OK`);
 assert.ok(passed >= 14);

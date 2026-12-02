@@ -107,6 +107,24 @@ service cloud.firestore {
       allow write: if isSignedIn() && request.auth.uid == uid;
     }
 
+    // --- watch: resumen del estado de los agentes para la app del Apple Watch.
+    // Un doc por usuario; lo escribe su app de escritorio y lo lee su reloj.
+    match /watch/{uid} {
+      allow read, write: if isSignedIn() && request.auth.uid == uid;
+
+      // Dictados del reloj para la terminal de un agente: los crea el reloj en
+      // 'pending' y los resuelve la app de escritorio del mismo usuario.
+      match /commands/{cmdId} {
+        allow read, update, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && request.auth.uid == uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.bubbleId is string
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 4000
+          && request.resource.data.createdAt is int;
+      }
+    }
+
     // --- auditLog: append-only; el dueño crea, nadie edita/borra, el admin lee ---
     match /auditLog/{eventId} {
       allow read: if isAdmin();

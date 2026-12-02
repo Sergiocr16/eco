@@ -1,0 +1,47 @@
+# Eco para Apple Watch
+
+App nativa de watchOS (SwiftUI, solo reloj, sin app de iPhone) que muestra el
+estado de los agentes de Eco navegando por niveles como el grafo del
+escritorio, y permite dictarle a un agente que espera tu turno.
+
+## Cómo llega la información
+
+El reloj no puede hablar con el backend local (watchOS no tiene Tailscale), así
+que todo pasa por Firestore con la cuenta de Eco:
+
+```
+backend local ──GET /watch/summary──▶ app de escritorio ──setDoc──▶ watch/{uid}           ──REST──▶ reloj
+reloj ──REST create──▶ watch/{uid}/commands/{id} (pending) ──onSnapshot──▶ app de escritorio ──POST /bubble/send──▶ PTY del agente
+```
+
+- **Publicar** (Eco → Ajustes → General → "Apple Watch", solo en Mac): `hooks/useWatchPublisher.ts` cada 10 s, al cambiar el PTY de una burbuja y cada 60 s como latido.
+- **Recibir dictados** (interruptor aparte, "Permitir enviar desde el reloj", apagado por defecto): `hooks/useWatchRelay.ts`. Toma cada pedido con una transacción (dos Macs no lo duplican), descarta pedidos de más de 1 minuto, solo tipea si el agente está en `waiting_input`/`idle`/`offline` (un Enter en un diálogo de permiso lo aprobaría), usa `/bubble/send` (bracketed paste + confirmación contra el transcript) y deja `delivered`/`failed` + un evento `watch.send` en la bitácora.
+- Reglas: `firestore.rules` → `match /watch/{uid}` (solo el dueño) y `commands` (el reloj solo crea en `pending`, texto ≤ 4000).
+
+## Conversación por voz
+
+`/watch/summary` manda, además del recorte `last`, la respuesta completa del último turno terminado (`reply`, ≤ 2000, la cola del texto) y su hora (`lastAt`). Mientras el agente trabaja no se manda: es narración intermedia.
+
+En el reloj (`Speaker.swift`, `AVSpeechSynthesizer`): botón Escuchar en el detalle del agente, y modo conversación — después de un dictado entregado, el reloj consulta cada 3 s y cuando el agente deja de trabajar con un mensaje posterior al envío, vibra y, si está activado "Leer respuestas" en Opciones (apagado por defecto), lo lee solo. El Markdown se limpia antes de leer (bloques de código, enlaces, tablas, viñetas). Suena por el parlante o por los AirPods. En Opciones → Voz se elige una voz por idioma (español / inglés) entre las instaladas en el reloj; se guarda en el reloj (`voice.es` / `voice.en`).
+
+Límite: watchOS suspende la app al bajar la muñeca después de un rato. Para conversaciones largas: Ajustes del reloj → General → Volver al reloj → Eco → "Después de 1 hora".
+
+En el reloj, Firebase va por REST (`FirebaseClient.swift`: `signInWithPassword`, refresh por `securetoken`, documentos de Firestore). La sesión se guarda en el Keychain.
+
+## Compilar
+
+```sh
+watch/scripts/configure.sh [TEAM_ID]   # genera watch/Local.xcconfig desde frontend/.env.local
+open watch/EcoWatch.xcodeproj
+```
+
+Para el simulador sin cuenta: argumento de arranque `-EcoDemo` (solo Debug, datos de `DemoData.swift`).
+
+```sh
+xcodebuild -project watch/EcoWatch.xcodeproj -scheme EcoWatch -sdk watchsimulator \
+  -derivedDataPath watch/build CODE_SIGNING_ALLOWED=NO build
+xcrun simctl install <udid> watch/build/Build/Products/Debug-watchsimulator/Eco.app
+xcrun simctl launch <udid> com.aditum.eco.watch -EcoDemo
+```
+
+El proyecto usa carpetas sincronizadas (Xcode 16+): un `.swift` nuevo en `EcoWatch/` entra solo al target.

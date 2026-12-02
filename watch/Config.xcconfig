@@ -1,0 +1,7 @@
+// Valores comunes de la app del reloj. Lo que depende de la máquina (equipo de
+// firma, config web de Firebase) va en Local.xcconfig, que genera
+// scripts/configure.sh y queda fuera de git.
+ECO_WATCH_BUNDLE_ID = com.aditum.eco.watch
+ECO_FIREBASE_API_KEY =
+ECO_FIREBASE_PROJECT_ID = aditum-eco
+#include? "Local.xcconfig"

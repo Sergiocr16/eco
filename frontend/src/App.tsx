@@ -4,6 +4,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as Reac
 import { cssZoom } from './lib/ui-zoom';
 import { ThemeProvider, useTokens } from './design/theme';
 import { useClaudeThemeSync } from '@/hooks/useClaudeThemeSync';
+import { useWatchPublisher } from '@/hooks/useWatchPublisher';
+import { useWatchRelay } from '@/hooks/useWatchRelay';
 import { AppSidebar, MOBILE_NAV_HEIGHT, SIDEBAR_WIDTH, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MINI, type Screen } from './components/AppSidebar';
 import { IconChevL, IconChevR } from './design/icons';
 import { BubbleDock } from './components/BubbleDock';
@@ -196,6 +198,8 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   const t = useTokens();
   const tr = useT();
   useClaudeThemeSync();
+  useWatchPublisher();
+  useWatchRelay();
 
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [detailBubbleId, setDetailBubbleId] = useState<string | null>(null);

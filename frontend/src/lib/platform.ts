@@ -38,16 +38,22 @@ export function canEmbedArbitrarySites(): boolean {
 // extra deja una franja vacía arriba (se ve como un "borde" y desperdicia
 // espacio, sobre todo al maximizar/fullscreen). Por eso ahí devolvemos 0.
 export function getTopInset(r: Runtime = detectRuntime()): number {
-  const isMac =
-    ecoPlatform() === 'darwin'
-    || (ecoPlatform() === '' && typeof navigator !== 'undefined' && /Mac/i.test(navigator.platform || ''));
-  if (!isMac) return 0;
+  if (!isMacHost()) return 0;
   if (r === 'electron') return 36;
   // Fallback web: detectar si el UA es Electron (por si falla detectRuntime).
   if (typeof navigator !== 'undefined' && /Electron/i.test(navigator.userAgent)) {
     return 36;
   }
   return 0;
+}
+
+// ¿Corre en una Mac? Electron lo informa; en web se deduce del navegador. Un iPad
+// en modo escritorio también dice "MacIntel", pero tiene pantalla táctil.
+export function isMacHost(): boolean {
+  const p = ecoPlatform();
+  if (p) return p === 'darwin';
+  if (typeof navigator === 'undefined') return false;
+  return /Mac/i.test(navigator.platform || '') && navigator.maxTouchPoints <= 1;
 }
 
 // ¿Corre como app instalada en la pantalla de inicio (standalone)? `navigator.

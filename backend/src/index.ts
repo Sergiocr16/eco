@@ -2809,6 +2809,66 @@ function syncFailureHint(f: { at: number; message: string }): string {
 // frontend (POST /bubbles/sync). Si el frontend no se conectó nunca desde
 // que arrancó el backend, devuelve lista vacía y lastSync=0 para que el
 // caller MCP pueda mostrar un mensaje útil ("Eco aún no sincronizó").
+// Resumen para la app del Apple Watch. El reloj no llega a este backend (no hay
+// Tailscale en watchOS): la app de escritorio lo pide y lo publica en Firestore.
+const WATCH_MAX_AGENTS = 80;
+const WATCH_TEXT_MAX = 200;
+const watchClip = (text: string | null | undefined, max: number): string | undefined => {
+  const clean = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+// Mismo hash que `projectColor` del grafo (AgentGraph/palette.ts): el reloj pinta cada
+// proyecto con el tono que tiene en el escritorio.
+const WATCH_PROJECT_TONES = 6;
+const watchProjectTone = (workspace: string): number => {
+  let h = 0;
+  for (let i = 0; i < workspace.length; i++) h = (h * 31 + workspace.charCodeAt(i)) | 0;
+  return Math.abs(h) % WATCH_PROJECT_TONES;
+};
+app.get('/watch/summary', async (req: Request, res: Response) => {
+  const uid = req.ecoUser?.id;
+  if (!uid) return errResponse(res, 401, 'auth.session_invalid', 'Sesión inválida');
+  const categories = getCategories(uid);
+  const groups = getGroups(uid);
+  const live = getBubblesSnapshot(uid).bubbles
+    .filter((b) => !b.archived)
+    .sort((a, b) => b.updatedAt - a.updatedAt)
+    .slice(0, WATCH_MAX_AGENTS);
+  try {
+    const agents = await Promise.all(live.map(async (b) => {
+      // Sin terminal no hace falta leer el transcript: es `offline`.
+      const st = await buildBubbleStatus(b, { lines: 0, transcript: listPtySessions(b.id).length > 0, git: false, agent: 'claude' });
+      const color = (b.categoryIds ?? []).map((id) => categories.find((c) => c.id === id)?.color).find(Boolean);
+      return {
+        id: b.id,
+        title: watchClip(b.title, 80) ?? b.id,
+        project: b.workspace ? path.basename(b.workspace) : '',
+        tone: watchProjectTone(b.workspace || '__none__'),
+        ...(b.groupId ? { group: b.groupId } : {}),
+        state: st.state,
+        ...(color ? { color } : {}),
+        ...(st.transcript?.lastAssistantText ? { last: watchClip(st.transcript.lastAssistantText, WATCH_TEXT_MAX) } : {}),
+        // La respuesta entera (≤ 2000, la cola) solo con el turno terminado: el reloj
+        // la lee en voz alta, y mientras trabaja es narración intermedia que cambia
+        // a cada rato y forzaría reescrituras del doc.
+        ...(st.state !== 'working' && st.transcript?.lastAssistantText
+          ? { reply: st.transcript.lastAssistantText.trim(), ...(st.transcript.lastAssistantAt ? { lastAt: st.transcript.lastAssistantAt } : {}) }
+          : {}),
+        updatedAt: b.updatedAt,
+      };
+    }));
+    const usedGroups = new Set(agents.map((a) => a.group).filter(Boolean));
+    res.json({
+      ok: true,
+      agents,
+      groups: groups.filter((g) => usedGroups.has(g.id)).map((g) => ({ id: g.id, name: g.name })),
+    });
+  } catch (e) {
+    return fromException(res, e, 'watch.failed', 'No se pudo armar el resumen del reloj');
+  }
+});
+
 app.get('/bubbles', (req: Request, res: Response) => {
   // Browser con sesión → sus bubbles. MCP → el usuario de máquina (último login).
   const uid = req.ecoUser?.id ?? getMachineUser() ?? undefined;
