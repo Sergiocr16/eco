@@ -124,6 +124,8 @@ struct FirebaseClient: Sendable {
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.timeoutInterval = 20
+        // El resumen cambia cada pocos segundos: nunca una copia en caché.
+        req.cachePolicy = .reloadIgnoringLocalCacheData
         if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
         if let json {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")

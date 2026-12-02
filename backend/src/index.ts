@@ -2826,22 +2826,33 @@ const watchProjectTone = (workspace: string): number => {
   for (let i = 0; i < workspace.length; i++) h = (h * 31 + workspace.charCodeAt(i)) | 0;
   return Math.abs(h) % WATCH_PROJECT_TONES;
 };
-// Un agente sin terminal igual tiene su conversación en disco: el reloj muestra su
-// último mensaje. Solo desde el worktree propio (un workspace compartido mostraría
-// la conversación de otra burbuja) y cacheado por archivo + mtime, porque el
-// resumen se pide cada 10 s.
-const watchOfflineCache = new Map<string, { key: string; text: string | null; at: string | null }>();
-function watchOfflineReply(bubbleId: string): { text: string | null; at: string | null } {
-  const worktree = getWorktree(bubbleId);
-  const found = worktree ? findLatestTranscript(worktree) : null;
-  if (!worktree || !found) { watchOfflineCache.delete(bubbleId); return { text: null, at: null }; }
+// Último mensaje del agente y el anterior, para que el reloj no pierda el hilo. Sin
+// terminal se lee desde el worktree propio (un workspace compartido mostraría la
+// conversación de otra burbuja). Cacheado por archivo + mtime: se pide cada 10 s.
+const WATCH_PREV_MAX = 1200;
+type WatchMessages = { text: string | null; at: string | null; prev: string | null; prevAt: string | null };
+const watchMessagesCache = new Map<string, { key: string; value: WatchMessages }>();
+const NO_MESSAGES: WatchMessages = { text: null, at: null, prev: null, prevAt: null };
+function watchMessages(bubbleId: string, cwd: string | null, notBefore?: number): WatchMessages {
+  const found = cwd ? findLatestTranscript(cwd, notBefore) : null;
+  if (!cwd || !found) { watchMessagesCache.delete(bubbleId); return NO_MESSAGES; }
   const key = `${found.path}:${found.mtimeMs}`;
-  const hit = watchOfflineCache.get(bubbleId);
-  if (hit?.key === key) return hit;
-  const st = getClaudeTranscriptState(worktree);
-  const entry = { key, text: st?.lastAssistantText?.trim() || null, at: st?.lastAssistantAt ?? null };
-  watchOfflineCache.set(bubbleId, entry);
-  return entry;
+  const hit = watchMessagesCache.get(bubbleId);
+  if (hit?.key === key) return hit.value;
+  const st = getClaudeTranscriptState(cwd, notBefore);
+  // El último mensaje sale del último turno con texto; el anterior, del turno previo con texto.
+  const turns = (readConversation(cwd, { lastTurns: 4, includeTools: false, maxChars: 200_000, notBefore })?.turns ?? [])
+    .filter((t) => t.assistantTexts.some((x) => x.trim()));
+  const before = turns.length >= 2 ? turns[turns.length - 2]! : null;
+  const prevText = before?.assistantTexts.filter((x) => x.trim()).at(-1)?.trim() ?? null;
+  const value: WatchMessages = {
+    text: st?.lastAssistantText?.trim() || null,
+    at: st?.lastAssistantAt ?? null,
+    prev: prevText ? (prevText.length > WATCH_PREV_MAX ? `…${prevText.slice(-(WATCH_PREV_MAX - 1))}` : prevText) : null,
+    prevAt: before ? before.endedAt ?? before.userAt : null,
+  };
+  watchMessagesCache.set(bubbleId, { key, value });
+  return value;
 }
 app.get('/watch/summary', async (req: Request, res: Response) => {
   const uid = req.ecoUser?.id;
@@ -2855,11 +2866,13 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
   try {
     const agents = await Promise.all(live.map(async (b) => {
       // Sin terminal no hace falta leer el transcript: es `offline`.
-      const hasPty = listPtySessions(b.id).length > 0;
-      const st = await buildBubbleStatus(b, { lines: 0, transcript: hasPty, git: false, agent: 'claude' });
-      const { text: lastText, at: lastAt } = hasPty
-        ? { text: st.transcript?.lastAssistantText ?? null, at: st.transcript?.lastAssistantAt ?? null }
-        : watchOfflineReply(b.id);
+      const ptys = listPtySessions(b.id);
+      const st = await buildBubbleStatus(b, { lines: 0, transcript: ptys.length > 0, git: false, agent: 'claude' });
+      const claudePty = ptys.find((t) => t.ptyId === 'main');
+      const msgs = claudePty
+        ? watchMessages(b.id, claudePty.cwd, claudePty.startedAt)
+        : watchMessages(b.id, getWorktree(b.id) ?? null);
+      const { text: lastText, at: lastAt } = msgs;
       const color = (b.categoryIds ?? []).map((id) => categories.find((c) => c.id === id)?.color).find(Boolean);
       return {
         id: b.id,
@@ -2870,12 +2883,10 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
         state: st.state,
         ...(color ? { color } : {}),
         ...(lastText ? { last: watchClip(lastText, WATCH_TEXT_MAX) } : {}),
-        // La respuesta entera (≤ 2000, la cola) solo con el turno terminado: el reloj
-        // la lee en voz alta, y mientras trabaja es narración intermedia que cambia
-        // a cada rato y forzaría reescrituras del doc.
-        ...(st.state !== 'working' && lastText
-          ? { reply: lastText.trim(), ...(lastAt ? { lastAt } : {}) }
-          : {}),
+        // Siempre, también mientras trabaja (narración del turno en curso): el reloj la
+        // refresca en pantalla y solo la toma como respuesta nueva cuando deja de trabajar.
+        ...(lastText ? { reply: lastText, ...(lastAt ? { lastAt } : {}) } : {}),
+        ...(msgs.prev ? { prev: msgs.prev, ...(msgs.prevAt ? { prevAt: msgs.prevAt } : {}) } : {}),
         updatedAt: b.updatedAt,
       };
     }));

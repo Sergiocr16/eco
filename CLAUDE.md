@@ -403,7 +403,7 @@ El Claude Agent SDK se removió con el tab de Conversación (§2). `/ws` quedó 
 
 ### Apple Watch
 - `watch/` — app nativa de watchOS (SwiftUI, solo reloj). Ver `watch/README.md` (flujo, compilación, `-EcoDemo`).
-- `backend/src/index.ts` `GET /watch/summary` — resumen por usuario (estado real como `get_bubble`, último mensaje recortado, respuesta completa para leer en voz alta, grupos, `tone` = color del proyecto con el mismo hash que `AgentGraph/palette.ts:projectColor`), cap 80 agentes.
+- `backend/src/index.ts` `GET /watch/summary` — resumen por usuario (estado real como `get_bubble`, último mensaje recortado, último mensaje completo (`reply`, también mientras trabaja) y el anterior (`prev`), leídos del transcript con cache por archivo + mtime y, sin PTY, desde el worktree propio, grupos, `tone` = color del proyecto con el mismo hash que `AgentGraph/palette.ts:projectColor`), cap 80 agentes.
 - `frontend/src/lib/watch-prefs.ts` — interruptores por dispositivo `eco.watch.publish` / `eco.watch.commands` (Settings → General). **Solo macOS** (`watchBridgeSupported` → `lib/platform.ts:isMacHost`): en Windows la opción no aparece y los hooks no hacen nada.
 - `frontend/src/hooks/useWatchPublisher.ts` — escribe el resumen en Firestore `watch/{uid}`. `hooks/useWatchRelay.ts` — tipea en el PTY los dictados de `watch/{uid}/commands` (solo agentes que esperan, pedidos < 1 min, auditados como `watch.send`).
 - El reloj no tiene Tailscale: todo pasa por Firestore. Firebase en el reloj es REST (sin SDK).

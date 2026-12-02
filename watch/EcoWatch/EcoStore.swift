@@ -17,6 +17,10 @@ final class EcoStore {
     // Agentes a los que les dictaste y cuya respuesta todavía no llegó: cuando
     // termine el turno se lee sola, como una conversación.
     private(set) var awaiting: [String: Date] = [:]
+    // Agente en pantalla: mientras lo mirás se consulta más seguido para ver su mensaje al día.
+    var viewing: String? {
+        didSet { if viewing != nil, viewing != oldValue { Task { await refresh() } } }
+    }
     let speaker = Speaker()
     var readAloud: Bool = UserDefaults.standard.bool(forKey: "readAloud") {
         didSet { UserDefaults.standard.set(readAloud, forKey: "readAloud") }
@@ -94,7 +98,7 @@ final class EcoStore {
     func pollLoop() async {
         while !Task.isCancelled {
             await refresh()
-            try? await Task.sleep(for: awaiting.isEmpty ? Self.pollInterval : Self.replyPollInterval)
+            try? await Task.sleep(for: awaiting.isEmpty && viewing == nil ? Self.pollInterval : Self.replyPollInterval)
         }
     }
 
@@ -201,7 +205,8 @@ final class EcoStore {
         let at = ISO8601DateFormatter().string(from: Date().addingTimeInterval(1))
         summary.agents[i] = WatchAgent(id: a.id, title: a.title, project: a.project, group: a.group, state: state,
                                        color: a.color, last: reply ?? a.last, updatedAt: a.updatedAt,
-                                       reply: reply ?? a.reply, lastAt: reply == nil ? a.lastAt : at, tone: a.tone)
+                                       reply: reply ?? a.reply, lastAt: reply == nil ? a.lastAt : at,
+                                       prev: reply == nil ? a.prev : a.reply, prevAt: reply == nil ? a.prevAt : a.lastAt, tone: a.tone)
     }
     #endif
 }

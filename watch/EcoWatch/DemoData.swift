@@ -4,7 +4,10 @@ import Foundation
 // Datos de ejemplo para el simulador (argumento de arranque -EcoDemo).
 enum DemoData {
     private static func a(_ id: String, _ title: String, _ project: String, _ state: AgentState, group: String? = nil, last: String? = nil) -> WatchAgent {
-        WatchAgent(id: id, title: title, project: project, group: group, state: state, color: nil, last: last, updatedAt: nil, reply: last)
+        WatchAgent(id: id, title: title, project: project, group: group, state: state, color: nil, last: last, updatedAt: nil, reply: last,
+                   lastAt: last == nil ? nil : ISO8601DateFormatter().string(from: Date().addingTimeInterval(-240)),
+                   prev: last == nil ? nil : "Revisé el cálculo actual: el IVA se aplicaba sobre el total del recibo, incluidos los rubros exentos. Lo cambio para que solo tome los gravados.",
+                   prevAt: last == nil ? nil : ISO8601DateFormatter().string(from: Date().addingTimeInterval(-900)))
     }
 
     static func reply(to text: String) -> String {

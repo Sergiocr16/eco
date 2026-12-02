@@ -17,6 +17,7 @@ enum L10n {
     static let noData = t("Todavía no hay datos. Activá \"Apple Watch\" en Eco → Ajustes → General.", "No data yet. Turn on \"Apple Watch\" in Eco → Settings → General.")
     static let stale = t("Eco no está publicando", "Eco is not publishing")
     static let lastMessage = t("Último mensaje", "Last message")
+    static let previousMessage = t("Anterior", "Previous")
     static let dictate = t("Dictar", "Dictate")
     static let dictateWhenDone = t("Podés dictar cuando termine", "You can dictate when it finishes")
     static let dictateNotInPermission = t("Está pidiendo permiso: respondé en la Mac", "It is asking for permission: answer on the Mac")

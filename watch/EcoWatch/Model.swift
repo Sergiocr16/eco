@@ -47,16 +47,22 @@ struct WatchAgent: Codable, Identifiable, Hashable, Sendable {
     // Respuesta completa del último turno terminado (para leerla en voz alta) y cuándo se escribió (ISO 8601).
     var reply: String? = nil
     var lastAt: String? = nil
+    // El mensaje anterior al último (otro turno), para no perder el hilo.
+    var prev: String? = nil
+    var prevAt: String? = nil
     // Índice del color del proyecto en el grafo del escritorio (lo calcula el backend).
     var tone: Int? = nil
 
     var replyText: String? { reply ?? last }
 
-    var replyDate: Date? {
-        guard let lastAt else { return nil }
+    var replyDate: Date? { Self.date(lastAt) }
+    var prevDate: Date? { Self.date(prevAt) }
+
+    private static func date(_ iso: String?) -> Date? {
+        guard let iso else { return nil }
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        return f.date(from: lastAt) ?? ISO8601DateFormatter().date(from: lastAt)
+        return f.date(from: iso) ?? ISO8601DateFormatter().date(from: iso)
     }
 }
 

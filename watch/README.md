@@ -7,7 +7,7 @@ escritorio, y permite dictarle a un agente que espera tu turno.
 ## Pantallas
 
 - **Niveles** (`TreeGraph.swift`): Eco → proyectos → grupos → agentes en un árbol vertical (tronco central, dos columnas) que se recorre con la corona. Mismos íconos que el grafo del escritorio (`GraphGlyphs.swift`): capas con el color de cada proyecto (`tone`, mismo hash que `AgentGraph/palette.ts`), rombos para grupos, iniciales del agente con el color de su primera categoría. Lo que te espera va primero y brilla en azul.
-- **Agente** (`AgentViews.swift`): estado, botones Escuchar y Dictar arriba, y el último mensaje debajo para leerlo con la corona. El último mensaje aparece también si el agente no tiene la terminal abierta (el backend lo lee del worktree propio de la burbuja).
+- **Agente** (`AgentViews.swift`): estado, botones Escuchar y Dictar arriba, y debajo los dos últimos mensajes del agente (el más nuevo primero, con su hora) para leerlos con la corona. Mientras estás en esa pantalla el reloj consulta cada 3 s, así el mensaje se actualiza solo. Aparecen también si el agente no tiene la terminal abierta (el backend los lee del worktree propio de la burbuja).
 - **Confirmar**: el texto dictado se revisa antes de enviarse; el reloj espera la confirmación de entrega.
 - **Opciones** (al final de la pantalla principal): leer respuestas en voz alta, voz por idioma y cerrar sesión.
 - La opción de Eco que publica para el reloj solo existe en Mac.
@@ -28,7 +28,7 @@ reloj ──REST create──▶ watch/{uid}/commands/{id} (pending) ──onSna
 
 ## Conversación por voz
 
-`/watch/summary` manda, además del recorte `last`, la respuesta completa del último turno terminado (`reply`, ≤ 2000, la cola del texto) y su hora (`lastAt`). Mientras el agente trabaja no se manda: es narración intermedia.
+`/watch/summary` manda, además del recorte `last`, el último mensaje completo del agente (`reply`, ≤ 2000, la cola del texto) y su hora (`lastAt`), también mientras trabaja (narración del turno en curso), y el mensaje del turno anterior (`prev`, ≤ 1200, y `prevAt`). El reloj solo toma `reply` como respuesta nueva cuando el agente dejó de trabajar.
 
 En el reloj (`Speaker.swift`, `AVSpeechSynthesizer`): botón Escuchar en el detalle del agente, y modo conversación — después de un dictado entregado, el reloj consulta cada 3 s y cuando el agente deja de trabajar con un mensaje posterior al envío, vibra y, si está activado "Leer respuestas" en Opciones (apagado por defecto), lo lee solo. El Markdown se limpia antes de leer (bloques de código, enlaces, tablas, viñetas). Suena por el parlante o por los AirPods. En Opciones → Voz se elige una voz por idioma (español / inglés) entre las instaladas en el reloj; se guarda en el reloj (`voice.es` / `voice.en`).
 

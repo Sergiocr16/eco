@@ -22,18 +22,18 @@ struct AgentDetailView: View {
                         StateChip(agent: agent)
                     }
                     dictateButton(agent)
+                    // El más nuevo arriba: es lo que se busca al entrar; el anterior queda debajo.
                     if let last = agent.replyText, !last.isEmpty {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(L10n.lastMessage).font(.eco(11.5, relativeTo: .caption2)).foregroundStyle(Palette.text3)
-                            Text(last).font(.eco(13))
-                        }
-                        .padding(10)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 14).fill(Palette.cell))
+                        MessageCard(label: L10n.lastMessage, text: last, date: agent.replyDate, dim: false)
+                    }
+                    if let prev = agent.prev, !prev.isEmpty {
+                        MessageCard(label: L10n.previousMessage, text: prev, date: agent.prevDate, dim: true)
                     }
                 }
                 .padding(.bottom, 8)
             }
+            .onAppear { store.viewing = agentId }
+            .onDisappear { if store.viewing == agentId { store.viewing = nil } }
             .navigationBarBackButtonHidden(true)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
@@ -95,6 +95,27 @@ struct AgentDetailView: View {
                     .font(.eco(11.5, relativeTo: .caption2)).foregroundStyle(Palette.text3).multilineTextAlignment(.center)
             }
         }
+    }
+}
+
+private struct MessageCard: View {
+    let label: String
+    let text: String
+    let date: Date?
+    let dim: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 4) {
+                Text(label)
+                if let date { Text("·"); Text(L10n.ago(Date().timeIntervalSince(date))) }
+            }
+            .font(.eco(11.5, relativeTo: .caption2)).foregroundStyle(Palette.text3).lineLimit(1)
+            Text(text).font(.eco(13)).foregroundStyle(dim ? Palette.text2 : Palette.text)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 14).fill(dim ? Palette.node : Palette.cell))
     }
 }
 
