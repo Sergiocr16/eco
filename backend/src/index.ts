@@ -2861,7 +2861,8 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
   const groups = getGroups(uid);
   const live = getBubblesSnapshot(uid).bubbles
     .filter((b) => !b.archived)
-    .sort((a, b) => b.updatedAt - a.updatedAt)
+    // Mismo orden que la versión móvil: última abierta primero (`lastOpenedFirst` del Dashboard).
+    .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0) || b.updatedAt - a.updatedAt)
     .slice(0, WATCH_MAX_AGENTS);
   try {
     const agents = await Promise.all(live.map(async (b) => {
@@ -2888,6 +2889,7 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
         ...(lastText ? { reply: lastText, ...(lastAt ? { lastAt } : {}) } : {}),
         ...(msgs.prev ? { prev: msgs.prev, ...(msgs.prevAt ? { prevAt: msgs.prevAt } : {}) } : {}),
         updatedAt: b.updatedAt,
+        ...(b.lastOpenedAt ? { opened: b.lastOpenedAt } : {}),
       };
     }));
     const usedGroups = new Set(agents.map((a) => a.group).filter(Boolean));
@@ -2938,6 +2940,7 @@ const BubblesSyncSchema = z.object({
     categoryIds: z.array(z.string().max(64)).max(20).optional(),
     baseBranch: z.string().max(256).optional(),
     groupId: z.string().max(64).optional(),
+    lastOpenedAt: z.number().optional(),
   // Las archivadas viajan también (el MCP las lista, las borra en permanente y
   // confirma archivados contra este snapshot), así que el cap tiene que
   // aguantar el total histórico del usuario. Con 500 un usuario real quedó
@@ -2979,6 +2982,7 @@ app.post('/bubbles/sync', (req: Request, res: Response) => {
       ...(b.categoryIds ? { categoryIds: b.categoryIds } : {}),
       ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
       ...(b.groupId ? { groupId: b.groupId } : {}),
+      ...(b.lastOpenedAt ? { lastOpenedAt: b.lastOpenedAt } : {}),
     }));
   if (parsed.data.categories) setCategoriesSnapshot(uid, parsed.data.categories);
   if (parsed.data.groups) setGroupsSnapshot(uid, parsed.data.groups);

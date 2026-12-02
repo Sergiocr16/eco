@@ -50,12 +50,16 @@ struct WatchAgent: Codable, Identifiable, Hashable, Sendable {
     // El mensaje anterior al último (otro turno), para no perder el hilo.
     var prev: String? = nil
     var prevAt: String? = nil
+    // Última vez que se abrió en Eco (ms); ordena como la versión móvil.
+    var opened: Double? = nil
     // Índice del color del proyecto en el grafo del escritorio (lo calcula el backend).
     var tone: Int? = nil
 
     var replyText: String? { reply ?? last }
 
     var replyDate: Date? { Self.date(lastAt) }
+    // (última apertura, última actividad): mayor = más reciente.
+    var recency: (Double, Double) { (opened ?? 0, updatedAt ?? 0) }
     var prevDate: Date? { Self.date(prevAt) }
 
     private static func date(_ iso: String?) -> Date? {
@@ -130,25 +134,23 @@ enum Node: Identifiable, Hashable {
         return GraphLook.projectColor(tone: agents.first?.tone, name: name)
     }
 
-    var rank: Int {
-        switch self {
-        case .agent(let a): return a.state.rank
-        default:
-            let c = counts
-            return c.waiting > 0 ? 0 : c.working > 0 ? 2 : 3
-        }
-    }
+    // Un proyecto o grupo vale lo que su agente abierto más recientemente.
+    var recency: (Double, Double) { agents.map(\.recency).max { $0 < $1 } ?? (0, 0) }
+}
+
+private func newestFirst(_ a: Node, _ b: Node) -> Bool {
+    a.recency != b.recency ? a.recency > b.recency : a.title.localizedCaseInsensitiveCompare(b.title) == .orderedAscending
 }
 
 extension WatchSummary {
-    // Proyectos en orden alfabético: la posición en el anillo no salta cuando cambian los estados.
+    // Todo en el orden de la versión móvil de Eco: lo último que abriste arriba.
     var projects: [Node] {
         Dictionary(grouping: agents, by: \.project)
-            .sorted { $0.key.localizedCaseInsensitiveCompare($1.key) == .orderedAscending }
-            .map { .project(name: $0.key, agents: $0.value) }
+            .map { Node.project(name: $0.key, agents: $0.value) }
+            .sorted(by: newestFirst)
     }
 
-    // Hijos de un proyecto: sus grupos y sus agentes sueltos, lo que te espera primero.
+    // Hijos de un proyecto: sus grupos y sus agentes sueltos, mezclados por última apertura.
     func children(ofProject name: String) -> [Node] {
         let mine = agents.filter { $0.project == name }
         var nodes: [Node] = []
@@ -158,13 +160,13 @@ extension WatchSummary {
             nodes.append(.group(id: gid, name: gname, project: name, agents: members))
         }
         nodes += mine.filter { $0.group == nil }.map { .agent($0) }
-        return nodes.sorted { ($0.rank, $0.title) < ($1.rank, $1.title) }
+        return nodes.sorted(by: newestFirst)
     }
 
     func children(ofGroup id: String, project: String) -> [Node] {
         agents.filter { $0.group == id && $0.project == project }
-            .sorted { ($0.state.rank, $0.title) < ($1.state.rank, $1.title) }
-            .map { .agent($0) }
+            .map { Node.agent($0) }
+            .sorted(by: newestFirst)
     }
 
     func agent(_ id: String) -> WatchAgent? { agents.first { $0.id == id } }

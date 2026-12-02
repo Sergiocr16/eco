@@ -26,6 +26,7 @@ export type BubbleSummary = {
   categoryIds?: string[];
   baseBranch?: string;
   groupId?: string;
+  lastOpenedAt?: number;
 };
 
 export type BubbleGroup = { id: string; name: string; archived?: boolean };

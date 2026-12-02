@@ -266,6 +266,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
         ...(b.categoryIds && b.categoryIds.length > 0 ? { categoryIds: b.categoryIds } : {}),
         ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
         ...(b.groupId ? { groupId: b.groupId } : {}),
+        ...(b.lastOpenedAt ? { lastOpenedAt: b.lastOpenedAt } : {}),
       };
     });
     const categories = getCategories().map((c) => ({ id: c.id, name: c.name, color: c.color }));

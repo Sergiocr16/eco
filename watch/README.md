@@ -6,7 +6,7 @@ escritorio, y permite dictarle a un agente que espera tu turno.
 
 ## Pantallas
 
-- **Niveles** (`TreeGraph.swift`): Eco → proyectos → grupos → agentes en un árbol vertical (tronco central, dos columnas) que se recorre con la corona. Mismos íconos que el grafo del escritorio (`GraphGlyphs.swift`): capas con el color de cada proyecto (`tone`, mismo hash que `AgentGraph/palette.ts`), rombos para grupos, iniciales del agente con el color de su primera categoría. Lo que te espera va primero y brilla en azul.
+- **Niveles** (`TreeGraph.swift`): Eco → proyectos → grupos → agentes en un árbol vertical (tronco central, dos columnas) que se recorre con la corona. Mismos íconos que el grafo del escritorio (`GraphGlyphs.swift`): capas con el color de cada proyecto (`tone`, mismo hash que `AgentGraph/palette.ts`), rombos para grupos, iniciales del agente con el color de su primera categoría. En cada nivel va arriba lo último que abriste en Eco (proyectos, grupos y agentes, como la versión móvil: `lastOpenedAt`, que viaja en `/bubbles/sync`); lo que te espera brilla en azul.
 - **Agente** (`AgentViews.swift`): estado, botones Escuchar y Dictar arriba, y debajo los dos últimos mensajes del agente (el más nuevo primero, con su hora) para leerlos con la corona. Mientras estás en esa pantalla el reloj consulta cada 3 s, así el mensaje se actualiza solo. Aparecen también si el agente no tiene la terminal abierta (el backend los lee del worktree propio de la burbuja).
 - **Confirmar**: el texto dictado se revisa antes de enviarse; el reloj espera la confirmación de entrega.
 - **Opciones** (al final de la pantalla principal): leer respuestas en voz alta, voz por idioma y cerrar sesión.

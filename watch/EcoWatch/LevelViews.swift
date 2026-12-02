@@ -19,7 +19,7 @@ struct EcoLevelView: View {
             } else {
                 TreeGraph(
                     root: TreeRoot(title: nil, icon: nil, counts: counts),
-                    nodes: projects.sorted { ($0.rank, $0.title) < ($1.rank, $1.title) },
+                    nodes: projects,
                     onOpen: open,
                     footer: footer,
                     onOptions: { askSignOut = true }
