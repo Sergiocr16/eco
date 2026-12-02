@@ -26,6 +26,7 @@ import { useMcpConfig } from '@/hooks/useMcpConfig';
 import { useTailnet } from '@/hooks/useTailnet';
 import { useNoSleep } from '@/hooks/useNoSleep';
 import { setWatchFlag, useWatchFlag, watchBridgeSupported } from '@/lib/watch-prefs';
+import { WatchVoiceCard } from '@/components/WatchVoiceCard';
 import { categoryOps, useCategories, CATEGORY_PALETTE, type Category } from '@/hooks/useCategories';
 import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { useWorkspaceConfig, saveWorkspaceConfig } from '@/lib/workspace-config';
@@ -2055,6 +2056,13 @@ function SectionIntegrations() {
         <div className="eco-eyebrow">{tr('settings.mcp.label')}</div>
         <McpCard/>
       </section>
+
+      {watchBridgeSupported() && (
+        <section className="eco-vstack">
+          <div className="eco-eyebrow">{tr('settings.watch_voice.label')}</div>
+          <WatchVoiceCard/>
+        </section>
+      )}
     </>
   );
 }

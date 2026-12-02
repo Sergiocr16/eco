@@ -9,13 +9,19 @@ struct VoicePickerView: View {
         List {
             ForEach(Speaker.languages, id: \.self) { lang in
                 Section {
-                    row(name: L10n.voiceDefault, detail: nil, id: nil, lang: lang)
+                    if lang == "es" {
+                        ForEach(Speaker.serverVoices, id: \.id) { v in
+                            row(name: L10n.serverVoiceName(v.region), detail: L10n.serverVoiceDetail(v.quality),
+                                choice: Speaker.serverChoice(v.id), lang: lang)
+                        }
+                    }
+                    row(name: L10n.voiceDefault, detail: nil, choice: Speaker.systemChoice, lang: lang)
                     let voices = Speaker.voices(for: lang)
                     if voices.isEmpty {
                         Text(L10n.voiceNone).font(.eco(12.5)).foregroundStyle(Palette.text3)
                     }
                     ForEach(voices, id: \.identifier) { v in
-                        row(name: v.name, detail: detail(v), id: v.identifier, lang: lang)
+                        row(name: v.name, detail: detail(v), choice: v.identifier, lang: lang)
                     }
                 } header: {
                     Text(L10n.languageName(lang)).font(.eco(13, .semibold))
@@ -25,16 +31,16 @@ struct VoicePickerView: View {
         }
         .navigationTitle(L10n.voice)
         .onAppear {
-            for lang in Speaker.languages { chosen[lang] = Speaker.chosenVoiceId(for: lang) }
+            for lang in Speaker.languages { chosen[lang] = Speaker.choice(for: lang) }
         }
         .onDisappear { store.speaker.stop() }
     }
 
-    private func row(name: String, detail: String?, id: String?, lang: String) -> some View {
+    private func row(name: String, detail: String?, choice: String, lang: String) -> some View {
         Button {
-            chosen[lang] = id
-            Speaker.setChosenVoice(id, for: lang)
-            store.speaker.preview(id.flatMap(AVSpeechSynthesisVoice.init(identifier:)), lang: lang)
+            chosen[lang] = choice
+            Speaker.setChoice(choice, for: lang)
+            store.speaker.preview(choice, lang: lang)
         } label: {
             HStack {
                 VStack(alignment: .leading, spacing: 1) {
@@ -42,7 +48,9 @@ struct VoicePickerView: View {
                     if let detail { Text(detail).font(.eco(11.5)).foregroundStyle(Palette.text3) }
                 }
                 Spacer()
-                if chosen[lang] == id {
+                if store.speaker.speakingId == "preview" && chosen[lang] == choice {
+                    Spinner(color: Palette.text3, size: 11)
+                } else if chosen[lang] == choice {
                     Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Palette.accent)
                 }
             }

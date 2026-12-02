@@ -32,6 +32,7 @@ import * as gitAdv from './git-ops-advanced.js';
 import * as devServer from './dev-server.js';
 import * as obsidian from './obsidian.js';
 import * as tailnet from './tailnet.js';
+import * as watchTts from './watch-tts.js';
 import * as nosleep from './nosleep.js';
 import { getClaudeAuthStatus } from './claude-auth.js';
 import { applyClaudeTheme, currentClaudeTheme, startClaudeThemeWatch } from './claude-theme.js';
@@ -760,6 +761,44 @@ app.post('/config/tailnet', requireAdmin, async (req: Request, res: Response) =>
   }
   tailnet.stopTailnet();
   res.json(tailnet.tailnetStatus());
+});
+
+// ─── Voz del Apple Watch (servidor TTS de la tailnet) ─────────────────────
+// La clave es del anfitrión, como la API key → requireAdmin. /watch/tts lo usa
+// el puente del reloj (hooks/useWatchSpeech.ts) para un tramo de texto por vez.
+
+const sendTtsError = (res: Response, e: unknown) => e instanceof watchTts.TtsError
+  ? errResponse(res, e.status, e.code, e.message)
+  : fromException(res, e, 'tts.failed', 'No se pudo generar la voz');
+
+app.get('/config/watch-tts', requireAdmin, (_req: Request, res: Response) => {
+  res.json(watchTts.ttsStatus());
+});
+
+const WatchTtsConfigSchema = z.object({ url: z.string().min(1).max(500), apiKey: z.string().max(500).optional() });
+app.post('/config/watch-tts', requireAdmin, async (req: Request, res: Response) => {
+  const parsed = WatchTtsConfigSchema.safeParse(req.body);
+  if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
+  try { res.json(await watchTts.saveTts(parsed.data.url, parsed.data.apiKey)); } catch (e) { sendTtsError(res, e); }
+});
+
+app.delete('/config/watch-tts', requireAdmin, (_req: Request, res: Response) => {
+  watchTts.clearTts();
+  res.json(watchTts.ttsStatus());
+});
+
+const WatchTtsSchema = z.object({
+  text: z.string().trim().min(1).max(watchTts.TTS_MAX_CHARS),
+  voice: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  speed: z.number().min(0.5).max(2).default(1),
+});
+app.post('/watch/tts', async (req: Request, res: Response) => {
+  const parsed = WatchTtsSchema.safeParse(req.body);
+  if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
+  try {
+    const { audio, seconds } = await watchTts.synthesize(parsed.data.text, parsed.data.voice, parsed.data.speed);
+    res.json({ ok: true, audio: audio.toString('base64'), seconds });
+  } catch (e) { sendTtsError(res, e); }
 });
 
 // ─── Evitar que la Mac duerma (macOS) ─────────────────────────────────────

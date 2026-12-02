@@ -123,6 +123,23 @@ service cloud.firestore {
           && request.resource.data.text.size() <= 4000
           && request.resource.data.createdAt is int;
       }
+
+      // Lectura en voz alta: el reloj pide el audio de un texto en 'pending' y la
+      // app de escritorio lo genera y lo deja en `parts` (mp3 en base64, por tramos).
+      match /speech/{reqId} {
+        allow read, update, delete: if isSignedIn() && request.auth.uid == uid;
+        allow create: if isSignedIn() && request.auth.uid == uid
+          && request.resource.data.status == 'pending'
+          && request.resource.data.text is string
+          && request.resource.data.text.size() <= 2000
+          && request.resource.data.voice is string
+          && request.resource.data.voice.size() <= 64
+          && request.resource.data.createdAt is int;
+
+        match /parts/{partId} {
+          allow read, write: if isSignedIn() && request.auth.uid == uid;
+        }
+      }
     }
 
     // --- auditLog: append-only; el dueño crea, nadie edita/borra, el admin lee ---

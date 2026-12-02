@@ -32,6 +32,20 @@ reloj ──REST create──▶ watch/{uid}/commands/{id} (pending) ──onSna
 
 En el reloj (`Speaker.swift`, `AVSpeechSynthesizer`): botón Escuchar en el detalle del agente, y modo conversación — después de un dictado entregado, el reloj consulta cada 3 s y cuando el agente deja de trabajar con un mensaje posterior al envío, vibra y, si está activado "Leer respuestas" en Opciones (apagado por defecto), lo lee solo. El Markdown se limpia antes de leer (bloques de código, enlaces, tablas, viñetas). Suena por el parlante o por los AirPods. En Opciones → Voz se elige una voz por idioma (español / inglés) entre las instaladas en el reloj; se guarda en el reloj (`voice.es` / `voice.en`).
 
+**Voz del servidor (español).** Por defecto el español se lee con una voz de Piper que corre en un servidor de la tailnet (API compatible con `/v1/audio/speech` de OpenAI). El reloj no llega a la tailnet, así que:
+
+```
+reloj ──REST create──▶ watch/{uid}/speech/{id} (pending: texto ya limpio, voz)
+app de escritorio (hooks/useWatchSpeech.ts) ──POST /watch/tts──▶ backend (watch-tts.ts) ──▶ servidor TTS
+app de escritorio ──▶ speech/{id}/parts/{n} (mp3 en base64) + speech/{id}.parts ──REST──▶ reloj (AVAudioPlayer, en cola)
+```
+
+- El texto se parte en frases (primer tramo ≤ 140 caracteres, después ≤ 260): el servidor corre en CPU y tarda ~1,5 s una frase corta y ~60 s 2000 caracteres, así que el reloj empieza a sonar con el primero mientras se generan los demás. Un pedido por vez (el servidor atiende de a uno); 429/503 se reintentan con `Retry-After`.
+- Si no llega el primer tramo en 15 s (Mac cerrada, servidor caído, sin configurar), el reloj lo lee con su propia voz. Al dejar de escuchar marca el pedido `cancelled` y la Mac no genera el resto. Los últimos 4 audios quedan en memoria para volver a escucharlos sin pedirlos de nuevo.
+- La Mac borra los pedidos de más de 10 minutos.
+- Configuración: Eco → Ajustes → Integraciones → "Voz para leer en el reloj" (admin, solo Mac): URL + clave, guardadas en `~/.eco/watch-tts.json` (600); la clave nunca llega al navegador. "Probar" genera una frase y la reproduce en la Mac.
+- En el reloj, Opciones → Voz: en español aparecen primero las voces de Aditum (México, España), después la del sistema y las instaladas. El inglés siempre usa voces del reloj.
+
 Límite: watchOS suspende la app al bajar la muñeca después de un rato. Para conversaciones largas: Ajustes del reloj → General → Volver al reloj → Eco → "Después de 1 hora".
 
 En el reloj, Firebase va por REST (`FirebaseClient.swift`: `signInWithPassword`, refresh por `securetoken`, documentos de Firestore). La sesión se guarda en el Keychain.

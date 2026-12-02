@@ -7,6 +7,7 @@ import WatchKit
 final class EcoStore {
     enum Phase { case notConfigured, signedOut, ready }
     enum SendState: Equatable { case idle, sending, delivered, failed(String) }
+    enum SpeechError: Error { case unavailable, failed(String?), timeout }
 
     private(set) var phase: Phase
     private(set) var summary: WatchSummary = .empty
@@ -36,6 +37,9 @@ final class EcoStore {
     static let awaitingMax: TimeInterval = 30 * 60
     // Sin publicación en este rato, la Mac está cerrada, dormida o sin el interruptor.
     static let staleAfter: TimeInterval = 180
+    // Sin el primer tramo en este rato, la Mac está cerrada o el servidor de voz no responde.
+    static let speechFirstPartTimeout: TimeInterval = 15
+    static let speechMaxDuration: TimeInterval = 240
 
     init() {
         #if DEBUG
@@ -44,6 +48,7 @@ final class EcoStore {
         demo = false
         #endif
         client = FirebaseConfig.current.map { FirebaseClient(config: $0) }
+        defer { speaker.serverSpeech = { [unowned self] text, voice in self.serverSpeech(text, voice: voice) } }
         #if DEBUG
         if demo {
             phase = .ready
@@ -165,6 +170,42 @@ final class EcoStore {
     }
 
     func isAwaiting(_ id: String) -> Bool { awaiting[id] != nil }
+
+    // Audio de la voz del servidor por tramos, en orden, a medida que la Mac los genera.
+    func serverSpeech(_ text: String, voice: String) -> AsyncThrowingStream<Data, Error> {
+        AsyncThrowingStream { cont in
+            let task = Task { @MainActor in
+                var name: String?
+                do {
+                    guard !demo, let client else { throw SpeechError.unavailable }
+                    let created = try await client.createSpeech(try await validSession(), text: String(text.prefix(2000)), voice: voice)
+                    name = created
+                    let started = Date()
+                    var next = 0
+                    while true {
+                        let st = try await client.speechStatus(try await validSession(), name: created)
+                        while next < st.parts {
+                            cont.yield(try await client.speechPart(try await validSession(), name: created, index: next))
+                            next += 1
+                        }
+                        if st.status == "failed" || st.status == "expired" { throw SpeechError.failed(st.error) }
+                        if st.status == "done" { break }
+                        let waited = Date().timeIntervalSince(started)
+                        if (next == 0 && waited > Self.speechFirstPartTimeout) || waited > Self.speechMaxDuration { throw SpeechError.timeout }
+                        try await Task.sleep(for: .milliseconds(600))
+                    }
+                    cont.finish()
+                } catch {
+                    // Dejaste de escuchar o no llegó a tiempo: la Mac no sigue generando el resto.
+                    if let name, let client, let s = try? await validSession() {
+                        if Task.isCancelled || error is SpeechError { await client.cancelSpeech(s, name: name) }
+                    }
+                    cont.finish(throwing: error)
+                }
+            }
+            cont.onTermination = { _ in task.cancel() }
+        }
+    }
 
     // Una respuesta nueva = el agente volvió a esperar y su último mensaje es posterior al envío.
     private func checkReplies() {

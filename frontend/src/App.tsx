@@ -6,6 +6,7 @@ import { ThemeProvider, useTokens } from './design/theme';
 import { useClaudeThemeSync } from '@/hooks/useClaudeThemeSync';
 import { useWatchPublisher } from '@/hooks/useWatchPublisher';
 import { useWatchRelay } from '@/hooks/useWatchRelay';
+import { useWatchSpeech } from '@/hooks/useWatchSpeech';
 import { AppSidebar, MOBILE_NAV_HEIGHT, SIDEBAR_WIDTH, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN, SIDEBAR_WIDTH_MINI, type Screen } from './components/AppSidebar';
 import { IconChevL, IconChevR } from './design/icons';
 import { BubbleDock } from './components/BubbleDock';
@@ -200,6 +201,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   useClaudeThemeSync();
   useWatchPublisher();
   useWatchRelay();
+  useWatchSpeech();
 
   const [screen, setScreen] = useState<Screen>('dashboard');
   const [detailBubbleId, setDetailBubbleId] = useState<string | null>(null);

@@ -169,6 +169,17 @@ await test('watch/commands: el dueño crea pending; otro no lee ni crea', async 
   await assertFails(setDoc(doc(bob, 'watch', 'alice', 'commands', 'c4'), cmd));
 });
 
+await test('watch/speech: el dueño pide en pending y escribe los tramos; otro no', async () => {
+  const req = { text: 'hola', voice: 'es_MX-claude-high', createdAt: Date.now(), status: 'pending' };
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'speech', 's1'), req));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'speech', 's2'), { ...req, status: 'done' }));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'speech', 's3'), { ...req, text: 'x'.repeat(2001) }));
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'speech', 's1', 'parts', '0'), { audio: 'AAAA', seconds: 1 }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'speech', 's1')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'speech', 's1', 'parts', '0')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice', 'speech', 's4'), req));
+});
+
 await env.cleanup();
 console.log(`\n${passed} tests OK`);
 assert.ok(passed >= 14);

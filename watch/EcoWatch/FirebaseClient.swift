@@ -114,6 +114,40 @@ struct FirebaseClient: Sendable {
         }
     }
 
+    // Pedido de lectura con la voz del servidor (la genera la Mac, ver `useWatchSpeech.ts`).
+    func createSpeech(_ s: Session, text: String, voice: String) async throws -> String {
+        let url = URL(string: "\(documents)/watch/\(s.uid)/speech")!
+        let body: [String: Any] = ["fields": [
+            "text": ["stringValue": text],
+            "voice": ["stringValue": voice],
+            "createdAt": ["integerValue": String(Int64(Date().timeIntervalSince1970 * 1000))],
+            "status": ["stringValue": "pending"],
+        ]]
+        let json = try await send(url: url, method: "POST", json: body, token: s.idToken)
+        guard let name = json["name"] as? String else { throw FirebaseError.server("createSpeech") }
+        return name
+    }
+
+    func speechStatus(_ s: Session, name: String) async throws -> (status: String, parts: Int, error: String?) {
+        let json = try await send(url: URL(string: "https://firestore.googleapis.com/v1/\(name)")!, method: "GET", token: s.idToken)
+        let fields = json["fields"] as? [String: Any] ?? [:]
+        return ((fields["status"] as? [String: Any])?["stringValue"] as? String ?? "pending",
+                Int(number(fields["parts"])),
+                (fields["error"] as? [String: Any])?["stringValue"] as? String)
+    }
+
+    func speechPart(_ s: Session, name: String, index: Int) async throws -> Data {
+        let json = try await send(url: URL(string: "https://firestore.googleapis.com/v1/\(name)/parts/\(index)")!, method: "GET", token: s.idToken)
+        let b64 = ((json["fields"] as? [String: Any])?["audio"] as? [String: Any])?["stringValue"] as? String ?? ""
+        guard let data = Data(base64Encoded: b64), !data.isEmpty else { throw FirebaseError.server("speechPart") }
+        return data
+    }
+
+    func cancelSpeech(_ s: Session, name: String) async {
+        let url = URL(string: "https://firestore.googleapis.com/v1/\(name)?updateMask.fieldPaths=status")!
+        _ = try? await send(url: url, method: "PATCH", json: ["fields": ["status": ["stringValue": "cancelled"]]], token: s.idToken)
+    }
+
     private func number(_ field: Any?) -> Double {
         guard let f = field as? [String: Any] else { return 0 }
         if let s = f["integerValue"] as? String { return Double(s) ?? 0 }
