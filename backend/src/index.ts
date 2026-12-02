@@ -23,7 +23,7 @@ import {
   attachPtyServer, killBubblePty, killBubbleTerminal, getBubblePtyBuffer, injectPromptToBubble, runningPtyBubbleIds,
   busyPtyBubbleIds, listPtySessions, getPtySession, getPtyTail, sendKeysToPty, waitForPtyIdle, ptyIdForAgent, type AgentCli,
 } from './pty-server.js';
-import { getClaudeTranscriptState, readConversation } from './claude-transcript.js';
+import { findLatestTranscript, getClaudeTranscriptState, readConversation } from './claude-transcript.js';
 import { ptyTailToText } from './strip-ansi.js';
 import { getWorktree, removeWorktree, ensureWorktree, pruneCleanWorktrees, worktreeBranchName } from './worktree-manager.js';
 import * as gitOps from './git-ops.js';
@@ -2826,6 +2826,23 @@ const watchProjectTone = (workspace: string): number => {
   for (let i = 0; i < workspace.length; i++) h = (h * 31 + workspace.charCodeAt(i)) | 0;
   return Math.abs(h) % WATCH_PROJECT_TONES;
 };
+// Un agente sin terminal igual tiene su conversación en disco: el reloj muestra su
+// último mensaje. Solo desde el worktree propio (un workspace compartido mostraría
+// la conversación de otra burbuja) y cacheado por archivo + mtime, porque el
+// resumen se pide cada 10 s.
+const watchOfflineCache = new Map<string, { key: string; text: string | null; at: string | null }>();
+function watchOfflineReply(bubbleId: string): { text: string | null; at: string | null } {
+  const worktree = getWorktree(bubbleId);
+  const found = worktree ? findLatestTranscript(worktree) : null;
+  if (!worktree || !found) { watchOfflineCache.delete(bubbleId); return { text: null, at: null }; }
+  const key = `${found.path}:${found.mtimeMs}`;
+  const hit = watchOfflineCache.get(bubbleId);
+  if (hit?.key === key) return hit;
+  const st = getClaudeTranscriptState(worktree);
+  const entry = { key, text: st?.lastAssistantText?.trim() || null, at: st?.lastAssistantAt ?? null };
+  watchOfflineCache.set(bubbleId, entry);
+  return entry;
+}
 app.get('/watch/summary', async (req: Request, res: Response) => {
   const uid = req.ecoUser?.id;
   if (!uid) return errResponse(res, 401, 'auth.session_invalid', 'Sesión inválida');
@@ -2838,7 +2855,11 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
   try {
     const agents = await Promise.all(live.map(async (b) => {
       // Sin terminal no hace falta leer el transcript: es `offline`.
-      const st = await buildBubbleStatus(b, { lines: 0, transcript: listPtySessions(b.id).length > 0, git: false, agent: 'claude' });
+      const hasPty = listPtySessions(b.id).length > 0;
+      const st = await buildBubbleStatus(b, { lines: 0, transcript: hasPty, git: false, agent: 'claude' });
+      const { text: lastText, at: lastAt } = hasPty
+        ? { text: st.transcript?.lastAssistantText ?? null, at: st.transcript?.lastAssistantAt ?? null }
+        : watchOfflineReply(b.id);
       const color = (b.categoryIds ?? []).map((id) => categories.find((c) => c.id === id)?.color).find(Boolean);
       return {
         id: b.id,
@@ -2848,12 +2869,12 @@ app.get('/watch/summary', async (req: Request, res: Response) => {
         ...(b.groupId ? { group: b.groupId } : {}),
         state: st.state,
         ...(color ? { color } : {}),
-        ...(st.transcript?.lastAssistantText ? { last: watchClip(st.transcript.lastAssistantText, WATCH_TEXT_MAX) } : {}),
+        ...(lastText ? { last: watchClip(lastText, WATCH_TEXT_MAX) } : {}),
         // La respuesta entera (≤ 2000, la cola) solo con el turno terminado: el reloj
         // la lee en voz alta, y mientras trabaja es narración intermedia que cambia
         // a cada rato y forzaría reescrituras del doc.
-        ...(st.state !== 'working' && st.transcript?.lastAssistantText
-          ? { reply: st.transcript.lastAssistantText.trim(), ...(st.transcript.lastAssistantAt ? { lastAt: st.transcript.lastAssistantAt } : {}) }
+        ...(st.state !== 'working' && lastText
+          ? { reply: lastText.trim(), ...(lastAt ? { lastAt } : {}) }
           : {}),
         updatedAt: b.updatedAt,
       };
