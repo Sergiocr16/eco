@@ -12,6 +12,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     private let synth = AVSpeechSynthesizer()
     private(set) var speakingId: String?
+    // Ya suena (la voz del servidor tarda un par de segundos en llegar).
+    private(set) var audible = false
     @ObservationIgnored var serverSpeech: ServerSpeech?
 
     @ObservationIgnored private var player: AVAudioPlayer?
@@ -58,7 +60,16 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         u.voice = voice
         u.rate = AVSpeechUtteranceDefaultSpeechRate
         speakingId = id
+        audible = true
         synth.speak(u)
+    }
+
+    /// Volumen actual entre 0 y 1 para la animación; nil con la voz del reloj, que no lo expone.
+    func level() -> Double? {
+        guard let player, player.isPlaying else { return nil }
+        player.updateMeters()
+        let db = Double(player.averagePower(forChannel: 0))
+        return max(0, min(1, (db + 45) / 40))
     }
 
     private func playServer(_ clean: String, voice: String, id: String, language: String) {
@@ -106,8 +117,9 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
             let data = queue.removeFirst()
             guard let p = try? AVAudioPlayer(data: data) else { continue }
             p.delegate = self
+            p.isMeteringEnabled = true
             player = p
-            if p.play() { return }
+            if p.play() { audible = true; return }
             player = nil
         }
         if streamDone { finished() }
@@ -182,6 +194,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         player = nil
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         speakingId = nil
+        audible = false
     }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
@@ -199,6 +212,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     private func finished() {
         guard !synth.isSpeaking, player == nil, queue.isEmpty, streamDone else { return }
         speakingId = nil
+        audible = false
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

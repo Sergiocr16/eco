@@ -44,6 +44,7 @@ app de escritorio ──▶ speech/{id}/parts/{n} (mp3 en base64) + speech/{id}.
 - Si no llega el primer tramo en 15 s (Mac cerrada, servidor caído, sin configurar), el reloj lo lee con su propia voz. Al dejar de escuchar marca el pedido `cancelled` y la Mac no genera el resto. Los últimos 4 audios quedan en memoria para volver a escucharlos sin pedirlos de nuevo.
 - La Mac borra los pedidos de más de 10 minutos.
 - Configuración: Eco → Ajustes → Integraciones → "Voz para leer en el reloj" (admin, solo Mac): URL + clave, guardadas en `~/.eco/watch-tts.json` (600); la clave nunca llega al navegador. "Probar" genera una frase y la reproduce en la Mac.
+- Mientras lee (al tocar Escuchar o cuando lee sola la respuesta a un dictado) se abre `SpeakingView.swift`: círculo con una onda que sigue el volumen real del audio (`AVAudioPlayer` con medición; con la voz del reloj se simula), "Preparando la voz" hasta que suena, micrófono para responderle al agente y X para cortar. Para capturas: `-EcoDemo -EcoSpeaking`.
 - En el reloj, Opciones → Voz: en español aparecen primero las voces de Aditum (México, España), después la del sistema y las instaladas. El inglés siempre usa voces del reloj.
 
 Límite: watchOS suspende la app al bajar la muñeca después de un rato. Para conversaciones largas: Ajustes del reloj → General → Volver al reloj → Eco → "Después de 1 hora".

@@ -29,6 +29,12 @@ struct RootView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var path: [Route] = []
 
+    // El ensayo de voces (Opciones → Voz) no abre la pantalla de lectura.
+    private var readingAgentId: String? {
+        guard let id = store.speaker.speakingId, id != "preview" else { return nil }
+        return id
+    }
+
     var body: some View {
         switch store.phase {
         case .notConfigured:
@@ -43,8 +49,25 @@ struct RootView: View {
                     }
             }
             .task { await store.pollLoop() }
+            // También cuando lee sola la respuesta a un dictado, en cualquier pantalla.
+            .fullScreenCover(isPresented: Binding(
+                get: { readingAgentId != nil },
+                set: { if !$0 { store.speaker.stop() } }
+            )) {
+                if let id = readingAgentId {
+                    SpeakingView(agentId: id) { text in
+                        store.speaker.stop()
+                        path.append(.confirm(agentId: id, text: text))
+                    }
+                }
+            }
             #if DEBUG
-            .onAppear { path = Self.debugPath() }
+            .onAppear {
+                path = Self.debugPath()
+                if ProcessInfo.processInfo.arguments.contains("-EcoSpeaking"), let a = store.summary.agent("b1") {
+                    store.speaker.speak(a.replyText ?? a.title, id: a.id)
+                }
+            }
             #endif
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { Task { await store.refresh() } }
