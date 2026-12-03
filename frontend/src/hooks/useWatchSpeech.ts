@@ -8,9 +8,9 @@ import { getDb, getEcoAuth } from '@/lib/firebase';
 import { splitForSpeech, synthesizeChunk, WATCH_DEFAULT_VOICE, WATCH_TTS_MAX_TEXT } from '@/lib/watch-tts';
 import { useWatchFlag, watchBridgeSupported } from '@/lib/watch-prefs';
 
-// El reloj pide leer un texto con la voz del servidor creando
+// El reloj pide leer un texto con la voz de Aditum creando
 // `watch/{uid}/speech/{id}` ('pending'). Esta app genera el audio con /watch/tts
-// (servidor de la tailnet, `backend/src/watch-tts.ts`) por tramos y deja cada
+// (Piper en esta Mac, `backend/src/local-tts.ts`) por tramos y deja cada
 // uno en `parts/{n}`: el reloj empieza a sonar con el primero mientras se
 // generan los demás. Va con el interruptor de publicar, no con el de dictado,
 // porque no escribe en ninguna terminal.
@@ -88,7 +88,7 @@ async function generate(ref: DocumentReference, d: SpeechDoc): Promise<string | 
     const part = await synthesizeChunk(chunks[i]!, voice, 'high');
     if ('error' in part) return part.error;
     try {
-      await setDoc(doc(ref, 'parts', String(i)), { audio: part.audio, ...(part.seconds !== null ? { seconds: part.seconds } : {}) });
+      await setDoc(doc(ref, 'parts', String(i)), { audio: part.audio, mime: part.mime, ...(part.seconds !== null ? { seconds: part.seconds } : {}) });
       await updateDoc(ref, { parts: i + 1, total: chunks.length });
     } catch (err) {
       console.warn('[watch] no se pudo guardar el audio', err);

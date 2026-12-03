@@ -79,6 +79,9 @@ export const IconPlay = (p: IconProps) => (
 export const IconPause = (p: IconProps) => (
   <Base {...p} fill="currentColor" strokeWidth={0}><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></Base>
 );
+export const IconEar = (p: IconProps) => (
+  <Base {...p}><path d="M6 8.5a6.5 6.5 0 1 1 13 0c0 6-6 6-6 10a3.5 3.5 0 1 1-7 0"/><path d="M15 8.5a2.5 2.5 0 0 0-5 0v1a2 2 0 1 1 0 4"/></Base>
+);
 export const IconStop = (p: IconProps) => (
   <Base {...p} fill="currentColor" strokeWidth={0}><rect x="6" y="6" width="12" height="12" rx="2"/></Base>
 );

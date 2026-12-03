@@ -85,24 +85,38 @@ export function projectDirFor(cwd: string): string {
 // Solo los .jsonl de primer nivel (los subdirectorios son subagentes). Si se
 // pasa `notBefore`, se exige mtime >= notBefore: una burbuja puede tener varias
 // sesiones viejas en el mismo cwd y no queremos reportar una ajena al PTY vivo.
+// `claude --continue` deja al arrancar un archivo nuevo sin mensajes (solo metadata y
+// un `continued-in`) hasta el primer prompt. Si lo único posterior a `notBefore` (o
+// lo más nuevo, sin `notBefore`) son archivos así, la conversación vigente es la
+// anterior: se devuelve esa.
 export function findLatestTranscript(cwd: string, notBefore?: number): { path: string; mtimeMs: number } | null {
   const dir = projectDirFor(cwd);
   if (!existsSync(dir)) return null;
-  let best: { path: string; mtimeMs: number } | null = null;
+  const files: { path: string; mtimeMs: number }[] = [];
   try {
     for (const name of readdirSync(dir)) {
       if (!name.endsWith('.jsonl')) continue;
       const p = join(dir, name);
       let st;
       try { st = statSync(p); } catch { continue; }
-      if (!st.isFile()) continue;
-      if (notBefore !== undefined && st.mtimeMs < notBefore) continue;
-      if (!best || st.mtimeMs > best.mtimeMs) best = { path: p, mtimeMs: st.mtimeMs };
+      if (st.isFile()) files.push({ path: p, mtimeMs: st.mtimeMs });
     }
   } catch {
     return null;
   }
-  return best;
+  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  const fresh = notBefore === undefined ? files : files.filter((f) => f.mtimeMs >= notBefore);
+  if (fresh.length === 0) return null;
+  return files.find(hasConversation) ?? fresh[0];
+}
+
+function hasConversation(file: { path: string }): boolean {
+  const tail = readTail(file.path, CONVERSATION_TAIL_STEPS[0]);
+  if (!tail) return false;
+  // Un archivo grande sin user/assistant en la cola es una conversación con mucho
+  // `attachment` al final, no un archivo vacío.
+  if (!tail.reachedStart) return true;
+  return parseEntries(tail.text).some((e) => e.type === 'user' || e.type === 'assistant');
 }
 
 // Lee los últimos `maxBytes` del archivo. Si no arranca en el byte 0, descarta

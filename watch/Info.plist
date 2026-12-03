@@ -8,5 +8,9 @@
 	<string>$(ECO_FIREBASE_PROJECT_ID)</string>
 	<key>WKApplication</key>
 	<true/>
+	<key>WKBackgroundModes</key>
+	<array>
+		<string>mindfulness</string>
+	</array>
 </dict>
 </plist>

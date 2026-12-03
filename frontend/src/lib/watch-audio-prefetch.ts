@@ -11,8 +11,8 @@ import { cleanForSpeech, looksSpanish, splitForSpeech, synthesizeChunk, WATCH_DE
 const FRESH_MS = 30 * 60_000;
 const KEEP_MS = 24 * 60 * 60_000;
 const PRUNE_EVERY_MS = 30 * 60_000;
-// Sin servidor configurado o con la clave mala no tiene sentido reintentar cada 10 s.
-const PERMANENT = new Set(['tts.not_configured', 'tts.bad_key', 'tts.rejected', 'too_big']);
+// Sin Piper instalado no tiene sentido reintentar cada 10 s.
+const PERMANENT = new Set(['tts.not_installed', 'too_big']);
 
 type SummaryAgent = { id?: unknown; state?: unknown; reply?: unknown; lastAt?: unknown };
 
@@ -51,7 +51,7 @@ async function drain(): Promise<void> {
 }
 
 async function generate(uid: string, id: string, lastAt: string, reply: string): Promise<boolean> {
-  const text = cleanForSpeech(reply).slice(-WATCH_TTS_MAX_TEXT);
+  const text = cleanForSpeech(reply).slice(0, WATCH_TTS_MAX_TEXT);
   if (!text || !looksSpanish(text)) return true;
   const ref = doc(getDb(), 'watch', uid, 'audio', id);
   try {
@@ -69,7 +69,7 @@ async function generate(uid: string, id: string, lastAt: string, reply: string):
       }
       // El doc se escribe recién con el primer tramo listo: sin servidor no se toca Firestore.
       if (i === 0) await setDoc(ref, { lastAt, voice: WATCH_DEFAULT_VOICE, status: 'working', parts: 0, total: chunks.length, createdAt: Date.now() });
-      await setDoc(doc(ref, 'parts', String(i)), { audio: part.audio, ...(part.seconds !== null ? { seconds: part.seconds } : {}) });
+      await setDoc(doc(ref, 'parts', String(i)), { audio: part.audio, mime: part.mime, ...(part.seconds !== null ? { seconds: part.seconds } : {}) });
       await updateDoc(ref, { parts: i + 1 });
     }
     await updateDoc(ref, { status: 'done' });

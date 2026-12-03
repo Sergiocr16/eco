@@ -32,7 +32,7 @@ import * as gitAdv from './git-ops-advanced.js';
 import * as devServer from './dev-server.js';
 import * as obsidian from './obsidian.js';
 import * as tailnet from './tailnet.js';
-import * as watchTts from './watch-tts.js';
+import * as localTts from './local-tts.js';
 import * as nosleep from './nosleep.js';
 import { getClaudeAuthStatus } from './claude-auth.js';
 import { applyClaudeTheme, currentClaudeTheme, startClaudeThemeWatch } from './claude-theme.js';
@@ -763,42 +763,35 @@ app.post('/config/tailnet', requireAdmin, async (req: Request, res: Response) =>
   res.json(tailnet.tailnetStatus());
 });
 
-// ─── Voz del Apple Watch (servidor TTS de la tailnet) ─────────────────────
-// La clave es del anfitrión, como la API key → requireAdmin. /watch/tts lo usa
-// el puente del reloj (hooks/useWatchSpeech.ts) para un tramo de texto por vez.
+// ─── Voz para leer respuestas (Piper en esta Mac, `local-tts.ts`) ───────
+// /watch/tts lo usan el puente del reloj (hooks/useWatchSpeech.ts), la
+// pregeneración y el botón de la burbuja, un tramo de texto por vez. La voz y el
+// reloj son solo de macOS: en otro sistema estos endpoints responden 404.
 
-const sendTtsError = (res: Response, e: unknown) => e instanceof watchTts.TtsError
-  ? errResponse(res, e.status, e.code, e.message)
-  : fromException(res, e, 'tts.failed', 'No se pudo generar la voz');
+const macOnly = (_req: Request, res: Response, next: () => void) => {
+  if (process.platform !== 'darwin') return errResponse(res, 404, 'watch.unsupported', 'Solo disponible en macOS');
+  next();
+};
 
 app.get('/config/watch-tts', requireAdmin, (_req: Request, res: Response) => {
-  res.json(watchTts.ttsStatus());
-});
-
-const WatchTtsConfigSchema = z.object({ url: z.string().min(1).max(500), apiKey: z.string().max(500).optional() });
-app.post('/config/watch-tts', requireAdmin, async (req: Request, res: Response) => {
-  const parsed = WatchTtsConfigSchema.safeParse(req.body);
-  if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
-  try { res.json(await watchTts.saveTts(parsed.data.url, parsed.data.apiKey)); } catch (e) { sendTtsError(res, e); }
-});
-
-app.delete('/config/watch-tts', requireAdmin, (_req: Request, res: Response) => {
-  watchTts.clearTts();
-  res.json(watchTts.ttsStatus());
+  res.json(localTts.ttsStatus());
 });
 
 const WatchTtsSchema = z.object({
-  text: z.string().trim().min(1).max(watchTts.TTS_MAX_CHARS),
+  text: z.string().trim().min(1).max(localTts.TTS_MAX_CHARS),
   voice: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
   speed: z.number().min(0.5).max(2).default(1),
 });
-app.post('/watch/tts', async (req: Request, res: Response) => {
+app.post('/watch/tts', macOnly, async (req: Request, res: Response) => {
   const parsed = WatchTtsSchema.safeParse(req.body);
   if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
   try {
-    const { audio, seconds } = await watchTts.synthesize(parsed.data.text, parsed.data.voice, parsed.data.speed);
-    res.json({ ok: true, audio: audio.toString('base64'), seconds });
-  } catch (e) { sendTtsError(res, e); }
+    const { audio, seconds, mime } = await localTts.synthesize(parsed.data.text, parsed.data.voice, parsed.data.speed);
+    res.json({ ok: true, audio: audio.toString('base64'), seconds, mime });
+  } catch (e) {
+    if (e instanceof localTts.TtsError) return errResponse(res, e.status, e.code, e.message);
+    fromException(res, e, 'tts.failed', 'No se pudo generar la voz');
+  }
 });
 
 // ─── Evitar que la Mac duerma (macOS) ─────────────────────────────────────
@@ -2893,7 +2886,7 @@ function watchMessages(bubbleId: string, cwd: string | null, notBefore?: number)
   watchMessagesCache.set(bubbleId, { key, value });
   return value;
 }
-app.get('/watch/summary', async (req: Request, res: Response) => {
+app.get('/watch/summary', macOnly, async (req: Request, res: Response) => {
   const uid = req.ecoUser?.id;
   if (!uid) return errResponse(res, 401, 'auth.session_invalid', 'Sesión inválida');
   const categories = getCategories(uid);

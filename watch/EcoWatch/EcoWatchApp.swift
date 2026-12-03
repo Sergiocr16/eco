@@ -69,8 +69,13 @@ struct RootView: View {
                 }
             }
             #endif
-            .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { await store.refresh() } }
+            .onChange(of: scenePhase) { old, phase in
+                if phase == .active {
+                    store.speaker.resumeIfStalled()
+                    Task { await store.refresh() }
+                } else if old == .active {
+                    store.speaker.screenOff()
+                }
             }
         }
     }

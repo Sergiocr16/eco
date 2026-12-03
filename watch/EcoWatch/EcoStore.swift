@@ -42,6 +42,8 @@ final class EcoStore {
     // Sin el primer tramo en este rato, la Mac está cerrada o el servidor de voz no responde.
     static let speechFirstPartTimeout: TimeInterval = 15
     static let speechMaxDuration: TimeInterval = 240
+    // ~5 min de audio (~2,5 MB). Uno más largo no se guarda en memoria: se baja al escuchar.
+    static let preloadMaxParts = 8
 
     init() {
         #if DEBUG
@@ -193,7 +195,7 @@ final class EcoStore {
                        st.lastAt == lastAt, st.voice == voice, st.status == "working" || st.status == "done" {
                         try await streamParts(name: audioName, client: client, into: cont)
                     } else {
-                        let created = try await client.createSpeech(try await validSession(), text: String(text.prefix(2000)), voice: voice)
+                        let created = try await client.createSpeech(try await validSession(), text: String(text.prefix(20_000)), voice: voice)
                         requested = created
                         try await streamParts(name: created, client: client, into: cont)
                     }
@@ -236,7 +238,8 @@ final class EcoStore {
         do {
             let name = client.audioDocName(try await validSession(), bubbleId: agentId)
             let st = try await client.speechStatus(try await validSession(), name: name)
-            guard st.status == "done", st.lastAt == lastAt, st.voice == voice, st.parts > 0 else { return }
+            guard st.status == "done", st.lastAt == lastAt, st.voice == voice, st.parts > 0,
+                  st.parts <= Self.preloadMaxParts else { return }
             var parts: [Data] = []
             for i in 0..<st.parts { parts.append(try await client.speechPart(try await validSession(), name: name, index: i)) }
             preloaded[agentId] = (lastAt, voice, parts)

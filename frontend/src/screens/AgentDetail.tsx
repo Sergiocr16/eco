@@ -18,6 +18,7 @@ import { GroupChip, GroupMenuSection } from '@/components/GroupUi';
 import { GitPanel } from '@/components/GitPanel/GitPanel';
 import { GitMiniDock } from '@/components/GitMiniDock';
 import { AgentStateCard, useAgentStatus, CONTEXT_STANDARD, CONTEXT_LARGE } from '@/components/AgentSidebarCards';
+import { ListenReplyButton } from '@/components/ListenReplyButton';
 import { prStateColor } from '@/components/GitMiniDock';
 import { useBranches } from '@/hooks/useBranches';
 import { useCurrentPr } from '@/hooks/useCurrentPr';
@@ -457,6 +458,7 @@ export function AgentDetail({
                 <span className="eco-dot" style={{ background: sColor }}/>
                 {STATE_LABELS_I18N[state] || tr('state.idle')}
               </span>
+              <ListenReplyButton bubbleId={bubble.id}/>
               {bubbleGroup && (
                 <GroupChip group={bubbleGroup} title={tr('group.change_tooltip')}
                   onClick={() => setMenuOpen((o) => !o)}/>
@@ -600,6 +602,7 @@ export function AgentDetail({
             {/* El estado ya lo muestra el punto del AgentGlyph al lado: en el
                 teléfono este Pill es información repetida que gasta la línea. */}
             {!isPhone && <Pill color={sColor}>{STATE_LABELS_I18N[state] || tr('state.idle')}</Pill>}
+            {!isPhone && <ListenReplyButton bubbleId={bubble.id}/>}
             {/* Chips de categorías — clickeables: abren el menú para cambiarlas.
                 "arriba donde está el nombre", como pidió el user. */}
             {!compact && !isPhone && bubbleGroup && (
@@ -655,6 +658,7 @@ export function AgentDetail({
         <div style={{ display: 'flex', gap: compact ? 2 : 6, position: 'relative', alignItems: 'center' }}>
           {compact && <RemoteControlNavButton bubble={bubble}/>}
           {!isPhone && bubble.workspace && <ServerHeaderControl bubbleId={bubble.id} workspace={bubble.workspace}/>}
+          {isPhone && <ListenReplyButton bubbleId={bubble.id} compact/>}
           {isPhone && (
             <IconBtn
               icon={IconLayers}

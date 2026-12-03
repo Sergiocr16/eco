@@ -1,33 +1,117 @@
 import AVFoundation
+import CoreMotion
 import NaturalLanguage
 import Observation
+import WatchKit
 
-// Lee en voz alta la respuesta de un agente. En español usa por defecto la voz del
-// servidor de la tailnet (la Mac genera el audio por tramos y llega por Firestore);
-// si no responde a tiempo, cae a la voz del reloj. Suena por el parlante o los AirPods.
+// Lee en voz alta la respuesta de un agente. En español usa por defecto una voz de
+// Aditum (la Mac la genera con Piper por tramos y llega por Firestore); si la Mac no
+// responde a tiempo, cae a la voz del reloj. Suena por el parlante o los AirPods.
 @MainActor
 @Observable
-final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate {
+final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegate, WKExtendedRuntimeSessionDelegate {
     typealias ServerSpeech = @MainActor (_ text: String, _ voice: String, _ id: String) -> AsyncThrowingStream<Data, Error>
 
     private let synth = AVSpeechSynthesizer()
     private(set) var speakingId: String?
     // Ya suena (la voz del servidor tarda un par de segundos en llegar).
     private(set) var audible = false
+    // Pausado a mano (tocando el círculo): nada lo reanuda solo.
+    private(set) var paused = false
     @ObservationIgnored var serverSpeech: ServerSpeech?
 
     @ObservationIgnored private var player: AVAudioPlayer?
+    // El tramo siguiente ya decodificado: crearlo recién al terminar el actual deja un corte.
+    @ObservationIgnored private var upcoming: AVAudioPlayer?
     @ObservationIgnored private var queue: [Data] = []
     @ObservationIgnored private var streamDone = true
     @ObservationIgnored private var streamTask: Task<Void, Never>?
     // Lo último generado: volver a tocar Escuchar no le pide de nuevo al servidor.
     @ObservationIgnored private var cache: [String: [Data]] = [:]
     @ObservationIgnored private var cacheOrder: [String] = []
+    // Mantiene la app viva con la muñeca abajo: sin esto watchOS la suspende y el audio
+    // queda cortado a mitad (la pantalla seguía en "Leyendo" sin sonido).
+    @ObservationIgnored private var runtime: WKExtendedRuntimeSession?
+    @ObservationIgnored private let motion = CMMotionManager()
+
+    /// Volumen propio de la lectura (corona), sobre el volumen del reloj.
+    var volume: Double = UserDefaults.standard.object(forKey: "eco.voice.volume") as? Double ?? 1 {
+        didSet {
+            UserDefaults.standard.set(volume, forKey: "eco.voice.volume")
+            player?.volume = Float(volume)
+        }
+    }
 
     override init() {
         super.init()
         synth.delegate = self
+        NotificationCenter.default.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+            let ended = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt) == AVAudioSession.InterruptionType.ended.rawValue
+            guard ended else { return }
+            Task { @MainActor in self?.resumeIfStalled() }
+        }
     }
+
+    /// La pantalla se apagó. Tapar el reloj con la mano lo apaga con la pantalla todavía
+    /// de frente a vos; bajar o voltear la muñeca, no. Solo lo primero corta la lectura.
+    func screenOff() {
+        guard speakingId != nil, let g = motion.deviceMotion?.gravity else { return }
+        if g.z < -0.5 { stop() }
+    }
+
+    /// Tocar el círculo: pausa si suena; si estaba en pausa o se había trabado, sigue.
+    func togglePause() {
+        guard speakingId != nil else { return }
+        let playing = player?.isPlaying == true || (synth.isSpeaking && !synth.isPaused)
+        if playing && !paused {
+            player?.pause()
+            if synth.isSpeaking { synth.pauseSpeaking(at: .word) }
+            paused = true
+        } else {
+            paused = false
+            activateAudio()
+            resumeIfStalled()
+        }
+    }
+
+    /// Volviste a la app o terminó una interrupción del audio: seguir donde iba.
+    func resumeIfStalled() {
+        guard speakingId != nil, !paused else { return }
+        if let player, !player.isPlaying {
+            if !player.play() { playNext() }
+        } else if player == nil, upcoming != nil || !queue.isEmpty {
+            playNext()
+        } else if synth.isPaused {
+            synth.continueSpeaking()
+        }
+    }
+
+    private func keepAwake() {
+        if runtime == nil || runtime?.state == .invalid {
+            let s = WKExtendedRuntimeSession()
+            s.delegate = self
+            s.start()
+            runtime = s
+        }
+        if motion.isDeviceMotionAvailable, !motion.isDeviceMotionActive {
+            motion.deviceMotionUpdateInterval = 0.2
+            motion.startDeviceMotionUpdates()
+        }
+    }
+
+    private func releaseAwake() {
+        if runtime?.state == .running { runtime?.invalidate() }
+        runtime = nil
+        motion.stopDeviceMotionUpdates()
+    }
+
+    nonisolated func extendedRuntimeSession(_ s: WKExtendedRuntimeSession,
+                                            didInvalidateWith reason: WKExtendedRuntimeSessionInvalidationReason,
+                                            error: Error?) {
+        if let error { print("[eco] sesión extendida terminada: \(reason.rawValue) \(error)") }
+    }
+    nonisolated func extendedRuntimeSessionDidStart(_ s: WKExtendedRuntimeSession) {}
+    nonisolated func extendedRuntimeSessionWillExpire(_ s: WKExtendedRuntimeSession) {}
 
     func toggle(_ text: String, id: String) {
         if speakingId == id { stop() } else { speak(text, id: id) }
@@ -51,6 +135,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         } catch {
             print("[eco] no se pudo activar el audio: \(error)")
         }
+        keepAwake()
     }
 
     private func speakLocal(_ clean: String, id: String, voice: AVSpeechSynthesisVoice?) {
@@ -59,6 +144,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         let u = AVSpeechUtterance(string: clean)
         u.voice = voice
         u.rate = AVSpeechUtteranceDefaultSpeechRate
+        u.volume = Float(volume)
         speakingId = id
         audible = true
         synth.speak(u)
@@ -92,7 +178,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
                     guard let self, self.speakingId == id else { return }
                     got.append(part)
                     self.queue.append(part)
-                    if self.player == nil { self.playNext() }
+                    if self.player == nil { self.playNext() } else { self.prepareUpcoming() }
                 }
                 guard let self, self.speakingId == id else { return }
                 self.remember(key, got)
@@ -113,20 +199,33 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
 
     private func playNext() {
         player = nil
-        while !queue.isEmpty {
-            let data = queue.removeFirst()
-            guard let p = try? AVAudioPlayer(data: data) else { continue }
-            p.delegate = self
-            p.isMeteringEnabled = true
+        while upcoming != nil || !queue.isEmpty {
+            guard let p = upcoming ?? makePlayer(queue.removeFirst()) else { continue }
+            upcoming = nil
+            p.volume = Float(volume)
             player = p
-            if p.play() { audible = true; return }
+            if p.play() { audible = true; prepareUpcoming(); return }
             player = nil
         }
         if streamDone { finished() }
     }
 
+    private func prepareUpcoming() {
+        guard upcoming == nil, player != nil, !queue.isEmpty else { return }
+        upcoming = makePlayer(queue.removeFirst())
+    }
+
+    private func makePlayer(_ data: Data) -> AVAudioPlayer? {
+        guard let p = try? AVAudioPlayer(data: data) else { return nil }
+        p.delegate = self
+        p.isMeteringEnabled = true
+        p.prepareToPlay()
+        return p
+    }
+
     private func remember(_ key: String, _ parts: [Data]) {
-        guard !parts.isEmpty else { return }
+        // Un mensaje muy largo no se guarda: son varios MB en la memoria del reloj.
+        guard !parts.isEmpty, parts.reduce(0, { $0 + $1.count }) <= 1_500_000 else { return }
         cache[key] = parts
         cacheOrder.removeAll { $0 == key }
         cacheOrder.append(key)
@@ -141,6 +240,7 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
     /// Voces del servidor (solo español). La primera es la predeterminada.
     static let serverVoices: [(id: String, region: String, quality: String)] = [
         ("es_MX-claude-high", "MX", "high"),
+        ("es_AR-daniela-high", "AR", "high"),
         ("es_ES-davefx-medium", "ES", "medium"),
     ]
 
@@ -192,9 +292,12 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         streamDone = true
         player?.stop()
         player = nil
+        upcoming = nil
         if synth.isSpeaking { synth.stopSpeaking(at: .immediate) }
         speakingId = nil
         audible = false
+        paused = false
+        releaseAwake()
     }
 
     nonisolated func speechSynthesizer(_ s: AVSpeechSynthesizer, didFinish u: AVSpeechUtterance) {
@@ -213,6 +316,8 @@ final class Speaker: NSObject, AVSpeechSynthesizerDelegate, AVAudioPlayerDelegat
         guard !synth.isSpeaking, player == nil, queue.isEmpty, streamDone else { return }
         speakingId = nil
         audible = false
+        paused = false
+        releaseAwake()
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
     }
 }

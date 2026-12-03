@@ -1,6 +1,6 @@
 # Eco
 
-Local-first desktop app for orchestrating parallel coding agents — **Claude Code** and **OpenAI Codex** — on **macOS Apple Silicon**, **Windows x64**, and **Linux** (experimental). Each agent is an isolated "bubble" with its own git worktree, real terminal, file editor, dev server, and embedded browser. Your code and compute stay on your machine; identity and agent state sync through Firebase. Distributed as a native `.dmg` (~112 MB) on macOS and an NSIS `.exe` (~96 MB) on Windows, built with Electron 44; the Windows build auto-updates via `electron-updater`.
+Local-first desktop app for orchestrating parallel coding agents — **Claude Code** and **OpenAI Codex** — on **macOS Apple Silicon**, **Windows x64**, and **Linux** (experimental). Each agent is an isolated "bubble" with its own git worktree, real terminal, file editor, dev server, and embedded browser. Your code and compute stay on your machine; identity and agent state sync through Firebase. Distributed as a native `.dmg` (about 112 MB) on macOS and an NSIS `.exe` (about 96 MB) on Windows, built with Electron 44; the Windows build auto-updates via `electron-updater`.
 
 ```
         ┌───────────────────────────────────────┐
@@ -8,13 +8,13 @@ Local-first desktop app for orchestrating parallel coding agents — **Claude Co
         │   Each agent is a "bubble":           │
         │                                       │
         │     · isolated git worktree           │
-        │     · terminals: Claude + Codex CLIs   │
+        │     · terminals: Claude + Codex CLIs  │
         │     · file editor + dev server        │
         │     · embedded browser                │
         │                                       │
         │   Heavy work runs locally — your      │
         │   files never leave the machine.      │
-        │   Identity + agent state sync via      │
+        │   Identity + agent state sync via     │
         │   Firebase (Auth + Firestore).        │
         │                                       │
         └───────────────────────────────────────┘
@@ -22,8 +22,35 @@ Local-first desktop app for orchestrating parallel coding agents — **Claude Co
 
 > **For agents working in this repo, the operational truth lives in [CLAUDE.md](./CLAUDE.md)** — rules, file maps, gotchas, endpoints, env vars, debug recipes. This README is the human-facing intro.
 
+## Screenshots
+
+**Dashboard — graph view.** Eco → projects → groups → agents, with each agent's state and live activity.
+
+![Dashboard, graph view](docs/screenshots/desktop-graph.png)
+
+**Dashboard — grid view.** The same agents as cards, grouped by project and by group.
+
+![Dashboard, grid view](docs/screenshots/desktop-grid.png)
+
+**A bubble.** Its own worktree and branch, the Claude and Codex terminals, and the Browser, Files, Notes, Server and Git panels. The ear next to the state reads the agent's last reply aloud.
+
+![A bubble with the Claude terminal open](docs/screenshots/desktop-bubble.png)
+
+**Apple Watch.** Browse projects and agents with the Digital Crown, read the last message, dictate a reply, and listen to it read aloud.
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/watch-levels.png" width="170" alt="Projects on the watch"><br><sub>Projects</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-project.png" width="170" alt="Agents of a project"><br><sub>Agents of a project</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-agent.png" width="170" alt="An agent"><br><sub>An agent</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-confirm.png" width="170" alt="Confirming a dictation"><br><sub>Confirm a dictation</sub></td>
+    <td align="center"><img src="docs/screenshots/watch-reading.png" width="170" alt="Reading a reply aloud"><br><sub>Reading aloud</sub></td>
+  </tr>
+</table>
+
 ## Table of contents
 
+0. [Screenshots](#screenshots)
 1. [What is Eco](#what-is-eco)
 2. [Architecture at a glance](#architecture)
 3. [Highlights](#highlights)
@@ -374,7 +401,7 @@ The terminal is the interesting part. Touch scrolling is implemented in Eco (xte
 
 macOS only. In Settings → General turn on **Apple Watch** (publishes your agents' state) and, if you want to dictate, **Allow sending from the watch**. Both are per device and off by default; on Windows the option does not appear.
 
-The watch app navigates like the graph: Eco → projects → groups → agents, laid out as a vertical tree you scroll with the Digital Crown, with the same icons and project colors as the desktop graph. Like the mobile layout, the agent (or group, or project) you opened last sits on top; whatever is waiting for you glows blue. An agent's screen shows its state and last message (also for agents whose terminal is closed), a **Listen** button, and **Dictate** — the text is confirmed on the watch, typed into the agent's terminal by Eco, and the watch buzzes when the agent answers. Reading replies aloud is optional (Options → Read replies), with a voice per language in Options → Voice. Spanish can use a natural Piper voice from a text-to-speech server on your tailnet (Settings → Integrations → Voice for reading on the watch): the Mac generates the audio sentence by sentence and hands it to the watch through Firestore; if it does not answer, the watch falls back to its own voice.
+The watch app navigates like the graph: Eco → projects → groups → agents, laid out as a vertical tree you scroll with the Digital Crown, with the same icons and project colors as the desktop graph. Like the mobile layout, the agent (or group, or project) you opened last sits on top; whatever is waiting for you glows blue. An agent's screen shows its state and last message (also for agents whose terminal is closed), a **Listen** button, and **Dictate** — the text is confirmed on the watch, typed into the agent's terminal by Eco, and the watch buzzes when the agent answers. Reading replies aloud is optional (Options → Read replies), with a voice per language in Options → Voice. Spanish uses natural Piper voices (Mexico, Argentina, Spain) generated on the Mac itself in milliseconds (`scripts/install-local-tts.sh`); the Mac pregenerates the audio of each new reply and hands it to the watch through Firestore, so Listen plays instantly. If the Mac does not answer, the watch falls back to its own voice. While it reads, the Digital Crown sets the volume and tapping the orange circle pauses and resumes. Each bubble also has an ear button in its header (desktop and phone) that reads the last reply aloud.
 
 The watch has no Tailscale, so everything goes through Firestore with your Eco account: the desktop app publishes a summary to `watch/{uid}` and delivers the dictations the watch leaves in `watch/{uid}/commands`. Dictation only reaches agents that are waiting for input, never a permission prompt. Build and install instructions: [`watch/README.md`](./watch/README.md).
 
