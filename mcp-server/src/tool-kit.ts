@@ -90,7 +90,7 @@ export function friendlyError(e: unknown): string {
       case 'browser.unavailable':
         return 'El navegador de Eco solo se controla con la app de escritorio (Eco.app) abierta: el modo web no tiene webviews.';
       case 'browser.hidden':
-        return 'El navegador de esa bubble está oculto en Eco (hay otra bubble o pestaña a la vista). Llamá browser_open { bubble_id } para mostrarlo y reintentá.';
+        return 'El navegador de esa bubble está oculto en Eco (hay otra bubble o pestaña a la vista). Llamá browser_open { bubble_id } para reactivarlo (no cambia lo que ve el usuario) y reintentá.';
       default:
         if (e.code.startsWith('browser.')) return `${e.message} (${e.code})`;
         return `Error de Eco (${e.code}): ${e.message}`;

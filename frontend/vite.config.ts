@@ -109,6 +109,7 @@ export default defineConfig(({ command, mode }) => {
         '/bubble': { target: HTTP_TARGET, changeOrigin: false },
         // Config por workspace (admin define server + base branches, todos leen).
         '/workspace-config': { target: HTTP_TARGET, changeOrigin: false },
+        '/watch': { target: HTTP_TARGET, changeOrigin: false },
       },
     },
   };

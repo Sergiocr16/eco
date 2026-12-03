@@ -13,6 +13,8 @@ export type AgentStatus = {
   state: AgentState;
   pendingTools: string[];
   contextTokens: number | null;
+  lastText: string | null;
+  lastAt: string | null;
 };
 
 // El transcript no dice qué ventana tiene la sesión: 200k salvo que el uso ya
@@ -39,13 +41,20 @@ export function useAgentStatus(bubbleId: string): AgentStatus | null {
         if (!r.ok || cancelled) return;
         const d = await r.json() as {
           state: AgentState;
-          transcript: { pendingToolNames: string[]; contextTokens?: number | null } | null;
+          transcript: {
+            pendingToolNames: string[];
+            contextTokens?: number | null;
+            lastAssistantText?: string | null;
+            lastAssistantAt?: string | null;
+          } | null;
         };
         if (cancelled) return;
         setStatus({
           state: d.state,
           pendingTools: d.transcript?.pendingToolNames ?? [],
           contextTokens: d.transcript?.contextTokens ?? null,
+          lastText: d.transcript?.lastAssistantText?.trim() || null,
+          lastAt: d.transcript?.lastAssistantAt ?? null,
         });
       } catch (e) {
         console.warn('[sidebar] /bubble/status', e);
@@ -110,6 +119,7 @@ export function AgentStateCard({ bubbleId, filesCount, onGoToTerminal, onGoToGit
           {status.contextTokens != null && <ContextMeter tokens={status.contextTokens}/>}
         </button>
       )}
+
       <button type="button" onClick={onGoToGit}
         className="eco-hstack eco-panelrow"
         style={{ ...plain, justifyContent: 'space-between', gap: 12 }}>

@@ -77,7 +77,7 @@ Buttons:
 
 Selection:
 - `.eco-seg` + `.eco-seg__item.is-on` — segmented control (bg `card`, active `raised`). `--on-card`, `--sm`, `--md`, `--icons`.
-- `.eco-tabs` + `.eco-tab` — first-level tabs; the active one is inverted (`.is-on`: bg `tx`, text `sheet`).
+- `.eco-tabs` + `.eco-tab` — first-level tabs; the active one is tinted with the accent (`.is-on`: bg 18% `ac` over `card`, text `tx`).
 - `.eco-subtab` (`.is-on`, `--add` dashed) — second-level tabs inside a card (Claude | Codex | Shell, Git sub-nav).
 - `.eco-nav-item` (`.is-on`, `--sm`, `--icon`) — vertical nav entry (sidebar, Settings nav).
 

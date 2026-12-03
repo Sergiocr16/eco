@@ -23,7 +23,7 @@ import {
   attachPtyServer, killBubblePty, killBubbleTerminal, getBubblePtyBuffer, injectPromptToBubble, runningPtyBubbleIds,
   busyPtyBubbleIds, listPtySessions, getPtySession, getPtyTail, sendKeysToPty, waitForPtyIdle, ptyIdForAgent, type AgentCli,
 } from './pty-server.js';
-import { getClaudeTranscriptState, readConversation } from './claude-transcript.js';
+import { findLatestTranscript, getClaudeTranscriptState, readConversation } from './claude-transcript.js';
 import { ptyTailToText } from './strip-ansi.js';
 import { getWorktree, removeWorktree, ensureWorktree, pruneCleanWorktrees, worktreeBranchName } from './worktree-manager.js';
 import * as gitOps from './git-ops.js';
@@ -32,6 +32,7 @@ import * as gitAdv from './git-ops-advanced.js';
 import * as devServer from './dev-server.js';
 import * as obsidian from './obsidian.js';
 import * as tailnet from './tailnet.js';
+import * as localTts from './local-tts.js';
 import * as nosleep from './nosleep.js';
 import { getClaudeAuthStatus } from './claude-auth.js';
 import { applyClaudeTheme, currentClaudeTheme, startClaudeThemeWatch } from './claude-theme.js';
@@ -533,6 +534,11 @@ const WorkspaceConfigPostSchema = z.object({
     main: z.string().max(2000).optional(),
     frontend: z.string().max(2000).optional(),
     backend: z.string().max(2000).optional(),
+    alts: z.object({
+      main: z.array(z.string().max(2000)).max(20).optional(),
+      frontend: z.array(z.string().max(2000)).max(20).optional(),
+      backend: z.array(z.string().max(2000)).max(20).optional(),
+    }).optional(),
     // Validación fina (regex de nombre, prefijo ECO_, cap de 50) en normalizeEnv.
     env: z.record(z.string().max(128), z.string().max(4000))
       .refine((e) => Object.keys(e).length <= 50, 'demasiadas variables')
@@ -755,6 +761,37 @@ app.post('/config/tailnet', requireAdmin, async (req: Request, res: Response) =>
   }
   tailnet.stopTailnet();
   res.json(tailnet.tailnetStatus());
+});
+
+// ─── Voz para leer respuestas (Piper en esta Mac, `local-tts.ts`) ───────
+// /watch/tts lo usan el puente del reloj (hooks/useWatchSpeech.ts), la
+// pregeneración y el botón de la burbuja, un tramo de texto por vez. La voz y el
+// reloj son solo de macOS: en otro sistema estos endpoints responden 404.
+
+const macOnly = (_req: Request, res: Response, next: () => void) => {
+  if (process.platform !== 'darwin') return errResponse(res, 404, 'watch.unsupported', 'Solo disponible en macOS');
+  next();
+};
+
+app.get('/config/watch-tts', requireAdmin, (_req: Request, res: Response) => {
+  res.json(localTts.ttsStatus());
+});
+
+const WatchTtsSchema = z.object({
+  text: z.string().trim().min(1).max(localTts.TTS_MAX_CHARS),
+  voice: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  speed: z.number().min(0.5).max(2).default(1),
+});
+app.post('/watch/tts', macOnly, async (req: Request, res: Response) => {
+  const parsed = WatchTtsSchema.safeParse(req.body);
+  if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
+  try {
+    const { audio, seconds, mime } = await localTts.synthesize(parsed.data.text, parsed.data.voice, parsed.data.speed);
+    res.json({ ok: true, audio: audio.toString('base64'), seconds, mime });
+  } catch (e) {
+    if (e instanceof localTts.TtsError) return errResponse(res, e.status, e.code, e.message);
+    fromException(res, e, 'tts.failed', 'No se pudo generar la voz');
+  }
 });
 
 // ─── Evitar que la Mac duerma (macOS) ─────────────────────────────────────
@@ -2804,6 +2841,100 @@ function syncFailureHint(f: { at: number; message: string }): string {
 // frontend (POST /bubbles/sync). Si el frontend no se conectó nunca desde
 // que arrancó el backend, devuelve lista vacía y lastSync=0 para que el
 // caller MCP pueda mostrar un mensaje útil ("Eco aún no sincronizó").
+// Resumen para la app del Apple Watch. El reloj no llega a este backend (no hay
+// Tailscale en watchOS): la app de escritorio lo pide y lo publica en Firestore.
+const WATCH_MAX_AGENTS = 80;
+const WATCH_TEXT_MAX = 200;
+const watchClip = (text: string | null | undefined, max: number): string | undefined => {
+  const clean = (text ?? '').replace(/\s+/g, ' ').trim();
+  if (!clean) return undefined;
+  return clean.length > max ? `${clean.slice(0, max - 1)}…` : clean;
+};
+// Mismo hash que `projectColor` del grafo (AgentGraph/palette.ts): el reloj pinta cada
+// proyecto con el tono que tiene en el escritorio.
+const WATCH_PROJECT_TONES = 6;
+const watchProjectTone = (workspace: string): number => {
+  let h = 0;
+  for (let i = 0; i < workspace.length; i++) h = (h * 31 + workspace.charCodeAt(i)) | 0;
+  return Math.abs(h) % WATCH_PROJECT_TONES;
+};
+// Último mensaje del agente y el anterior, para que el reloj no pierda el hilo. Sin
+// terminal se lee desde el worktree propio (un workspace compartido mostraría la
+// conversación de otra burbuja). Cacheado por archivo + mtime: se pide cada 10 s.
+const WATCH_PREV_MAX = 1200;
+type WatchMessages = { text: string | null; at: string | null; prev: string | null; prevAt: string | null };
+const watchMessagesCache = new Map<string, { key: string; value: WatchMessages }>();
+const NO_MESSAGES: WatchMessages = { text: null, at: null, prev: null, prevAt: null };
+function watchMessages(bubbleId: string, cwd: string | null, notBefore?: number): WatchMessages {
+  const found = cwd ? findLatestTranscript(cwd, notBefore) : null;
+  if (!cwd || !found) { watchMessagesCache.delete(bubbleId); return NO_MESSAGES; }
+  const key = `${found.path}:${found.mtimeMs}`;
+  const hit = watchMessagesCache.get(bubbleId);
+  if (hit?.key === key) return hit.value;
+  const st = getClaudeTranscriptState(cwd, notBefore);
+  // El último mensaje sale del último turno con texto; el anterior, del turno previo con texto.
+  const turns = (readConversation(cwd, { lastTurns: 4, includeTools: false, maxChars: 200_000, notBefore })?.turns ?? [])
+    .filter((t) => t.assistantTexts.some((x) => x.trim()));
+  const before = turns.length >= 2 ? turns[turns.length - 2]! : null;
+  const prevText = before?.assistantTexts.filter((x) => x.trim()).at(-1)?.trim() ?? null;
+  const value: WatchMessages = {
+    text: st?.lastAssistantText?.trim() || null,
+    at: st?.lastAssistantAt ?? null,
+    prev: prevText ? (prevText.length > WATCH_PREV_MAX ? `…${prevText.slice(-(WATCH_PREV_MAX - 1))}` : prevText) : null,
+    prevAt: before ? before.endedAt ?? before.userAt : null,
+  };
+  watchMessagesCache.set(bubbleId, { key, value });
+  return value;
+}
+app.get('/watch/summary', macOnly, async (req: Request, res: Response) => {
+  const uid = req.ecoUser?.id;
+  if (!uid) return errResponse(res, 401, 'auth.session_invalid', 'Sesión inválida');
+  const categories = getCategories(uid);
+  const groups = getGroups(uid);
+  const live = getBubblesSnapshot(uid).bubbles
+    .filter((b) => !b.archived)
+    // Mismo orden que la versión móvil: última abierta primero (`lastOpenedFirst` del Dashboard).
+    .sort((a, b) => (b.lastOpenedAt ?? 0) - (a.lastOpenedAt ?? 0) || b.updatedAt - a.updatedAt)
+    .slice(0, WATCH_MAX_AGENTS);
+  try {
+    const agents = await Promise.all(live.map(async (b) => {
+      // Sin terminal no hace falta leer el transcript: es `offline`.
+      const ptys = listPtySessions(b.id);
+      const st = await buildBubbleStatus(b, { lines: 0, transcript: ptys.length > 0, git: false, agent: 'claude' });
+      const claudePty = ptys.find((t) => t.ptyId === 'main');
+      const msgs = claudePty
+        ? watchMessages(b.id, claudePty.cwd, claudePty.startedAt)
+        : watchMessages(b.id, getWorktree(b.id) ?? null);
+      const { text: lastText, at: lastAt } = msgs;
+      const color = (b.categoryIds ?? []).map((id) => categories.find((c) => c.id === id)?.color).find(Boolean);
+      return {
+        id: b.id,
+        title: watchClip(b.title, 80) ?? b.id,
+        project: b.workspace ? path.basename(b.workspace) : '',
+        tone: watchProjectTone(b.workspace || '__none__'),
+        ...(b.groupId ? { group: b.groupId } : {}),
+        state: st.state,
+        ...(color ? { color } : {}),
+        ...(lastText ? { last: watchClip(lastText, WATCH_TEXT_MAX) } : {}),
+        // Siempre, también mientras trabaja (narración del turno en curso): el reloj la
+        // refresca en pantalla y solo la toma como respuesta nueva cuando deja de trabajar.
+        ...(lastText ? { reply: lastText, ...(lastAt ? { lastAt } : {}) } : {}),
+        ...(msgs.prev ? { prev: msgs.prev, ...(msgs.prevAt ? { prevAt: msgs.prevAt } : {}) } : {}),
+        updatedAt: b.updatedAt,
+        ...(b.lastOpenedAt ? { opened: b.lastOpenedAt } : {}),
+      };
+    }));
+    const usedGroups = new Set(agents.map((a) => a.group).filter(Boolean));
+    res.json({
+      ok: true,
+      agents,
+      groups: groups.filter((g) => usedGroups.has(g.id)).map((g) => ({ id: g.id, name: g.name })),
+    });
+  } catch (e) {
+    return fromException(res, e, 'watch.failed', 'No se pudo armar el resumen del reloj');
+  }
+});
+
 app.get('/bubbles', (req: Request, res: Response) => {
   // Browser con sesión → sus bubbles. MCP → el usuario de máquina (último login).
   const uid = req.ecoUser?.id ?? getMachineUser() ?? undefined;
@@ -2841,6 +2972,7 @@ const BubblesSyncSchema = z.object({
     categoryIds: z.array(z.string().max(64)).max(20).optional(),
     baseBranch: z.string().max(256).optional(),
     groupId: z.string().max(64).optional(),
+    lastOpenedAt: z.number().optional(),
   // Las archivadas viajan también (el MCP las lista, las borra en permanente y
   // confirma archivados contra este snapshot), así que el cap tiene que
   // aguantar el total histórico del usuario. Con 500 un usuario real quedó
@@ -2882,6 +3014,7 @@ app.post('/bubbles/sync', (req: Request, res: Response) => {
       ...(b.categoryIds ? { categoryIds: b.categoryIds } : {}),
       ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
       ...(b.groupId ? { groupId: b.groupId } : {}),
+      ...(b.lastOpenedAt ? { lastOpenedAt: b.lastOpenedAt } : {}),
     }));
   if (parsed.data.categories) setCategoriesSnapshot(uid, parsed.data.categories);
   if (parsed.data.groups) setGroupsSnapshot(uid, parsed.data.groups);

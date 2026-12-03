@@ -152,6 +152,41 @@ await test('workspaceConfig: solo el dueño escribe, admin lee', async () => {
   await assertSucceeds(getDoc(doc(boss, 'workspaceConfig', 'alice', 'machines', 'mac1')));
 });
 
+await test('watch: solo el dueño lee y escribe su resumen', async () => {
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice'), { ownerId: 'alice', json: '{}', updatedAt: Date.now() }));
+  await assertSucceeds(getDoc(doc(alice, 'watch', 'alice')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice'), { ownerId: 'bob', json: '{}', updatedAt: Date.now() }));
+  await assertFails(getDoc(doc(env.unauthenticatedContext().firestore(), 'watch', 'alice')));
+});
+
+await test('watch/commands: el dueño crea pending; otro no lee ni crea', async () => {
+  const cmd = { bubbleId: 'b1', text: 'hola', createdAt: Date.now(), status: 'pending' };
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c1'), cmd));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c2'), { ...cmd, status: 'delivered' }));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'commands', 'c3'), { ...cmd, text: 'x'.repeat(4001) }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'commands', 'c1')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice', 'commands', 'c4'), cmd));
+});
+
+await test('watch/speech: el dueño pide en pending y escribe los tramos; otro no', async () => {
+  const req = { text: 'hola', voice: 'es_MX-claude-high', createdAt: Date.now(), status: 'pending' };
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'speech', 's1'), req));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'speech', 's2'), { ...req, status: 'done' }));
+  await assertFails(setDoc(doc(alice, 'watch', 'alice', 'speech', 's3'), { ...req, text: 'x'.repeat(2001) }));
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'speech', 's1', 'parts', '0'), { audio: 'AAAA', seconds: 1 }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'speech', 's1')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'speech', 's1', 'parts', '0')));
+  await assertFails(setDoc(doc(bob, 'watch', 'alice', 'speech', 's4'), req));
+});
+
+await test('watch/audio: solo el dueño escribe y lee el audio pregenerado', async () => {
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'audio', 'b1'), { lastAt: 'x', voice: 'v', status: 'done', parts: 1, createdAt: Date.now() }));
+  await assertSucceeds(setDoc(doc(alice, 'watch', 'alice', 'audio', 'b1', 'parts', '0'), { audio: 'AAAA' }));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'audio', 'b1')));
+  await assertFails(getDoc(doc(bob, 'watch', 'alice', 'audio', 'b1', 'parts', '0')));
+});
+
 await env.cleanup();
 console.log(`\n${passed} tests OK`);
 assert.ok(passed >= 14);

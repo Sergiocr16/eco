@@ -266,6 +266,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
         ...(b.categoryIds && b.categoryIds.length > 0 ? { categoryIds: b.categoryIds } : {}),
         ...(b.baseBranch ? { baseBranch: b.baseBranch } : {}),
         ...(b.groupId ? { groupId: b.groupId } : {}),
+        ...(b.lastOpenedAt ? { lastOpenedAt: b.lastOpenedAt } : {}),
       };
     });
     const categories = getCategories().map((c) => ({ id: c.id, name: c.name, color: c.color }));
@@ -437,7 +438,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
   //    todo vuelva como estaba. Solo se limpia al ELIMINAR DEFINITIVAMENTE.
   const RUNTIME_PREFIXES = [
     'eco.dev.cmd.', 'eco.dev.dual.', 'eco.dev.config_collapsed.',
-    'eco.dev.min.frontend.', 'eco.dev.min.backend.', 'eco.dev.restartmode.',
+    'eco.dev.min.frontend.', 'eco.dev.min.backend.', 'eco.dev.restartmode.', 'eco.dev.choice.',
     'eco.browser.url.', 'eco.browser.tabs.',
     'eco.remote.',
     'eco.terminals.', 'eco.terminals.active.',

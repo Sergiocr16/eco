@@ -11,17 +11,21 @@ export type WorkspaceServerConfig = {
   main: string;
   frontend: string;
   backend: string;
+  // Otras líneas de comando por rol, además de la default. Cada bubble elige cuál usa.
+  alts: ServerAlts;
   // Variables extra inyectadas al spawn de cada dev server del workspace.
   // Las vars propias de Eco (PORT, HOST, etc.) ganan sobre colisiones.
   env: Record<string, string>;
 };
+export type ServerRoleName = 'main' | 'frontend' | 'backend';
+export type ServerAlts = Record<ServerRoleName, string[]>;
 export type WorkspaceConfig = {
   server: WorkspaceServerConfig;
   baseBranches: string; // CSV
 };
 
 const EMPTY: WorkspaceConfig = {
-  server: { dual: false, main: '', frontend: '', backend: '', env: {} },
+  server: { dual: false, main: '', frontend: '', backend: '', alts: { main: [], frontend: [], backend: [] }, env: {} },
   baseBranches: '',
 };
 
@@ -38,13 +42,17 @@ function normalizeEnv(raw: unknown): Record<string, string> {
   return out;
 }
 
+const strings = (raw: unknown): string[] => (Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string' && !!x.trim()) : []);
+
 function normalizeServer(raw: unknown): WorkspaceServerConfig {
   const s = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const alts = (s.alts && typeof s.alts === 'object' ? s.alts : {}) as Record<string, unknown>;
   return {
     dual: !!s.dual,
     main: typeof s.main === 'string' ? s.main : '',
     frontend: typeof s.frontend === 'string' ? s.frontend : '',
     backend: typeof s.backend === 'string' ? s.backend : '',
+    alts: { main: strings(alts.main), frontend: strings(alts.frontend), backend: strings(alts.backend) },
     env: normalizeEnv(s.env),
   };
 }

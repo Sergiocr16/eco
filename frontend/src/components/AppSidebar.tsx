@@ -12,7 +12,7 @@ import { useBusyBubbleIds } from '@/hooks/usePtyBusyNotifier';
 import { getCategoryById, useCategories } from '@/hooks/useCategories';
 import type { Bubble } from '@/lib/types';
 import { SAFE_BOTTOM } from '@/lib/platform';
-import { groupByWorkspace, NO_WORKSPACE, useAgentOrder, useAgentReorder, useGroupOrder } from '@/hooks/useAgentGroups';
+import { filterGroups, groupByWorkspace, mergeDragProps, NO_WORKSPACE, useAgentOrder, useAgentReorder, useGroupOrder, useGroupPlacement, useSubgroupReorder } from '@/hooks/useAgentGroups';
 import { useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { GroupOptionsMenu } from './GroupUi';
 import { FocusButton } from './FocusButton';
@@ -213,6 +213,7 @@ function FullSidebar({
   const { categories } = useCategories();
   const [groupOrder, saveGroupOrder] = useGroupOrder();
   const [agentOrder] = useAgentOrder();
+  const [groupPlace] = useGroupPlacement();
   const [query, setQuery] = useState('');
   const [closed, setClosed] = useState<string[]>(loadClosed);
   const [menu, setMenu] = useState<{ id: string; anchor: HTMLElement } | null>(null);
@@ -226,15 +227,12 @@ function FullSidebar({
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const live = useMemo(() => applyFocus(bubbles.filter((b) => !b.archived)), [bubbles, focusKey]);
   const groups = useMemo(() => {
-    const all = groupByWorkspace(live, categories.map((c) => c.id), groupOrder, agentOrder);
-    const q = query.trim().toLowerCase();
-    if (!q) return all;
-    return all
-      .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
-      .filter((g) => g.agents.length > 0);
-  }, [live, query, categories, groupOrder, agentOrder, bubbleGroups]);
+    const all = groupByWorkspace(live, categories.map((c) => c.id), groupOrder, agentOrder, groupPlace);
+    return filterGroups(all, query);
+  }, [live, query, categories, groupOrder, agentOrder, bubbleGroups, groupPlace]);
   // Con el buscador activo la lista está recortada: ahí no se reordena.
   const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
+  const subDnd = useSubgroupReorder(groups, !query.trim());
 
   function toggleGroup(key: string) {
     setClosed((prev) => {
@@ -295,7 +293,7 @@ function FullSidebar({
           </div>
         )}
         {groups.map((g) => {
-          const renderRow = (b: (typeof g.agents)[number]) => (
+          const renderRow = (b: (typeof g.agents)[number], loose: boolean) => (
                 <AgentRow
                   key={b.id}
                   bubble={b}
@@ -303,8 +301,8 @@ function FullSidebar({
                   busy={busyIds.has(b.id)}
                   renaming={renaming === b.id}
                   menuOpen={menu?.id === b.id}
-                  drag={reorder.dragProps(b.id)}
-                  dropMark={reorder.markOf(b.id)}
+                  drag={loose ? mergeDragProps(reorder.dragProps(b.id), subDnd.targetProps({ agent: b.id })) : reorder.dragProps(b.id)}
+                  dropMark={reorder.markOf(b.id) ?? (loose ? subDnd.markOf({ agent: b.id }) : null)}
                   onOpen={() => onOpenAgent(b.id)}
                   onMenu={(anchor) => setMenu((m) => (m?.id === b.id ? null : { id: b.id, anchor }))}
                   onRenameDone={(title) => {
@@ -333,18 +331,26 @@ function FullSidebar({
                   </span>
                 )}
               </div>
-              {open && g.subgroups.map((sg) => {
+              {open && g.blocks.map((bl) => {
+                if (!bl.sub) return renderRow(bl.agent, true);
+                const sg = bl.sub;
                 const sgKey = `${g.key}#${sg.group.id}`;
                 const sgOpen = query.trim() ? true : !closed.includes(sgKey);
+                const sgMark = subDnd.markOf({ group: sg.group.id });
                 return (
-                  <div key={sg.group.id} className="eco-groupsec">
-                    <div className="eco-sidebar__grouprow">
+                  <div key={sg.group.id} className={cx('eco-groupsec', sgMark && `is-drop-${sgMark}`)}
+                    {...subDnd.targetProps({ group: sg.group.id })}>
+                    <div className="eco-sidebar__grouprow" {...subDnd.sourceProps(sg.group.id)}>
                       <button type="button" className="eco-sidebar__group" onClick={() => toggleGroup(sgKey)}
                         aria-expanded={sgOpen} title={sg.group.name}>
                         <IconGroup size={13} strokeWidth={2.2} style={{ flex: 'none' }}/>
                         <span className="eco-truncate">{sg.group.name}</span>
                         <span className="eco-mono eco-muted" style={{ fontSize: 11 }}>{sg.agents.length}</span>
                         {sgOpen ? <IconChevD size={13}/> : <IconChevR size={13}/>}
+                        {!sgOpen && sg.agents.some((b) => busyIds.has(b.id)) && (
+                          <span className="eco-spinner" role="status" aria-label={tr('nav.group.working')}
+                            title={tr('nav.group.working')} style={{ width: 10, height: 10, flex: 'none', marginLeft: 'auto' }}/>
+                        )}
                       </button>
                       <span className="eco-sidebar__move">
                         <button type="button" className="eco-iconbtn eco-iconbtn--xs"
@@ -355,11 +361,10 @@ function FullSidebar({
                           }}><IconEllipsis size={15}/></button>
                       </span>
                     </div>
-                    {sgOpen && sg.agents.map(renderRow)}
+                    {sgOpen && sg.agents.map((b) => renderRow(b, false))}
                   </div>
                 );
               })}
-              {open && g.loose.map(renderRow)}
             </div>
           );
         })}
@@ -490,6 +495,7 @@ function MiniSidebar({
   const { categories } = useCategories();
   const [groupOrder] = useGroupOrder();
   const [agentOrder] = useAgentOrder();
+  const [groupPlace] = useGroupPlacement();
   const [query, setQuery] = useState('');
   const [search, setSearch] = useState<{ left: number; top: number } | null>(null);
   const { groups: bubbleGroups } = useBubbleGroups();
@@ -498,14 +504,10 @@ function MiniSidebar({
   const { activeFocus, applyFocus } = useDashboardFocus();
   const focusKey = activeFocus.join(',');
   const groups = useMemo(() => {
-    const all = groupByWorkspace(applyFocus(bubbles.filter((b) => !b.archived)), categories.map((c) => c.id), groupOrder, agentOrder);
-    const q = query.trim().toLowerCase();
-    if (!q) return all;
-    return all
-      .map((g) => ({ ...g, agents: g.agents.filter((b) => `${b.title} ${g.name}`.toLowerCase().includes(q)) }))
-      .filter((g) => g.agents.length > 0);
+    const all = groupByWorkspace(applyFocus(bubbles.filter((b) => !b.archived)), categories.map((c) => c.id), groupOrder, agentOrder, groupPlace);
+    return filterGroups(all, query);
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bubbles, categories, groupOrder, agentOrder, query, focusKey, bubbleGroups]);
+  }, [bubbles, categories, groupOrder, agentOrder, query, focusKey, bubbleGroups, groupPlace]);
   const reorder = useAgentReorder(groups, categories.map((c) => c.id), !query.trim());
 
   const closeSearch = () => { setSearch(null); setQuery(''); };
@@ -584,19 +586,18 @@ function MiniSidebar({
         {showTiles && groups.map((g) => (
           <div key={g.key} className="eco-tilegroup" title={g.key || tr('nav.agents.no_workspace')}>
             <div className="eco-tilegroup__label">{(g.name || '—').replace(/^aditum-/, '')}</div>
-            {g.subgroups.map((sg) => (
-              <div key={sg.group.id} className="eco-tilesub" title={sg.group.name}>
+            {g.blocks.map((bl) => (bl.sub ? (
+              <div key={bl.sub.group.id} className="eco-tilesub" title={bl.sub.group.name}>
                 <IconGroup size={11} strokeWidth={2.4}/>
-                {sg.agents.map((b) => (
+                {bl.sub.agents.map((b) => (
                   <AgentTile key={b.id} bubble={b} active={b.id === activeBubbleId} busy={busyIds.has(b.id)}
                     onClick={() => onOpenAgent(b.id)} drag={reorder.dragProps(b.id)} dropMark={reorder.markOf(b.id)}/>
                 ))}
               </div>
-            ))}
-            {g.loose.map((b) => (
-              <AgentTile key={b.id} bubble={b} active={b.id === activeBubbleId} busy={busyIds.has(b.id)}
-                onClick={() => onOpenAgent(b.id)} drag={reorder.dragProps(b.id)} dropMark={reorder.markOf(b.id)}/>
-            ))}
+            ) : (
+              <AgentTile key={bl.agent.id} bubble={bl.agent} active={bl.agent.id === activeBubbleId} busy={busyIds.has(bl.agent.id)}
+                onClick={() => onOpenAgent(bl.agent.id)} drag={reorder.dragProps(bl.agent.id)} dropMark={reorder.markOf(bl.agent.id)}/>
+            )))}
           </div>
         ))}
       </div>
