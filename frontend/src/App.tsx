@@ -45,7 +45,7 @@ import { ecoBackend, ecoToken } from './lib/eco-config';
 import { getTopInset, SAFE_TOP } from './lib/platform';
 import { DOCK_RESERVED_BOTTOM } from './components/BubbleDock';
 import { DockBubbleStatus } from './components/DockStatusBar';
-import { useIsPhone, useIsTablet } from './hooks/useMediaQuery';
+import { useIsPhone, useIsTablet, useIsMiniTablet } from './hooks/useMediaQuery';
 import { useKeyboardInset } from './hooks/useKeyboardInset';
 import { useSideInsets } from './hooks/useSideInsets';
 import { getSoloBubbleId } from './lib/solo';
@@ -715,6 +715,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   // La barra lateral se queda también dentro del detalle. En tablet arranca
   // colapsada, pero el usuario la abre igual con el botón del borde.
   const isTablet = useIsTablet();
+  const miniTablet = useIsMiniTablet();
   const [sidebarPref, setSidebarPref] = useState<boolean | null>(() => {
     try {
       const v = window.localStorage.getItem('eco.sidebar.collapsed');
@@ -820,7 +821,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
         ['--sidebar-w' as string]: `${sidebarFullWidth}px`,
       }}>
         {!isPhone && <AppSidebar screen={screen} {...sidebarProps}/>}
-        <div className="eco-app eco-sheet" style={isPhone ? undefined : { margin: '10px 10px 10px 0' }}>
+        <div className="eco-app eco-sheet" style={isPhone ? undefined : { margin: miniTablet ? '6px 6px 6px 0' : '10px 10px 10px 0' }}>
           {!isPhone && (
             <button type="button" className="eco-edge-btn" onClick={toggleSidebar}
               title={tr(sidebarCollapsed ? 'nav.sidebar.expand' : 'nav.sidebar.collapse')}

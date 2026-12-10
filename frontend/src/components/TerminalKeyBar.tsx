@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useTokens } from '@/design/theme';
 import { useT } from '@/hooks/useI18n';
 import { SAFE_BOTTOM } from '@/lib/platform';
@@ -48,11 +48,13 @@ async function pasteSeq(): Promise<string> {
 }
 
 export function TerminalKeyBar({
-  onKey, fontSize, onFontSize,
+  onKey, fontSize, onFontSize, leading,
 }: {
   onKey: (seq: string) => void;
   fontSize: number;
   onFontSize: (next: number) => void;
+  // Contenido al inicio de la fila (en el iPad mini, las pestañas Claude | Codex).
+  leading?: ReactNode;
 }) {
   const t = useTokens();
   const tr = useT();
@@ -71,6 +73,12 @@ export function TerminalKeyBar({
         overflowX: 'auto',
         flexShrink: 0,
       }}>
+      {leading && (
+        <>
+          {leading}
+          <div style={{ width: 1, height: 22, background: t.line, flexShrink: 0, margin: '0 2px' }}/>
+        </>
+      )}
       {KEYS.map((k) => (
         <KeyBtn key={k.label} label={k.label} wide={k.wide} onPress={() => { if (k.seq === PASTE) void pasteSeq().then(onKey); else onKey(k.seq); }}/>
       ))}

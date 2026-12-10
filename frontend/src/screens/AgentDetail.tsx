@@ -47,7 +47,7 @@ import { ServerHeaderControl } from '@/components/ServerHeaderControl';
 import { useObsidian, saveSessionToObsidian } from '@/hooks/useObsidian';
 import { on as ecoOn, emit as ecoEmit } from '@/lib/eco-bus';
 import { takeBrowserShow } from '@/lib/browser-pending';
-import { useIsPhone, useIsPhoneLandscape, isPhoneNow, isMobileNow } from '@/hooks/useMediaQuery';
+import { useIsPhone, useIsPhoneLandscape, useIsMiniTablet, isPhoneNow, isMobileNow } from '@/hooks/useMediaQuery';
 import { useSplitPanels, useSplitDir, setSplitDir } from '@/hooks/useSplitPanels';
 import type { JSX } from 'react';
 
@@ -211,6 +211,10 @@ export function AgentDetail({
     executing: tr('state.executing'),
   };
   const isPhone = useIsPhone();
+  // iPad mini acostado / en ventana partida: mismo layout de tablet con barras
+  // compactas (una fila de título; tabs solo-ícono para que los chips de
+  // contexto entren en la misma fila).
+  const mini = useIsMiniTablet();
   // Paneles abiertos (hasta dos lado a lado), persistidos por agente. En el
   // teléfono no hay lugar para dos: se muestra uno solo.
   // Acostado el teléfono tiene ~800px de ancho: ahí sí entran dos paneles.
@@ -245,7 +249,19 @@ export function AgentDetail({
   // llevaban ~100px de un alto de ~400.
   // Navegador a pantalla completa (solo teléfono): esconde también este header.
   const [browserImmersive, setBrowserImmersive] = useState(false);
-  const hideChrome = isPhone && browserImmersive && split.open[0] === 'browser';
+  const hideChrome = (isPhone || mini) && browserImmersive && split.open[0] === 'browser';
+  // Con ancho de sobra (pantalla completa) título, tabs, chips y acciones van en
+  // UNA fila; en ventana partida los chips suben al título y los tabs quedan solos.
+  const headRef = useRef<HTMLDivElement | null>(null);
+  const [headW, setHeadW] = useState(0);
+  useEffect(() => {
+    const el = headRef.current;
+    if (!mini || !el) return;
+    const ro = new ResizeObserver(() => setHeadW(el.clientWidth));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [mini, browserImmersive]);
+  const oneRow = mini && headW >= 960;
   // El colapso del panel lateral vive acá porque en móvil el rail no se
   // dibuja inline y el botón que lo abre está en el header. En táctil arranca
   // cerrado siempre: la sheet tapa el panel activo.
@@ -344,7 +360,7 @@ export function AgentDetail({
               label={def.labelKey === 'Git' ? 'Git' : tr(def.labelKey)}
               icon={def.icon}
               badge={badge}
-              iconOnly={isPhone}
+              iconOnly={isPhone || mini}
               dragOver={dragOverTabId === id}
               onDragStart={() => setDraggingTabId(id)}
               onDragEnd={() => { setDraggingTabId(null); setDragOverTabId(null); }}
@@ -392,7 +408,7 @@ export function AgentDetail({
       flex: `${grow} 1 0`, minWidth: 0, minHeight: 0, overflow: 'hidden',
       // Al pasar de oculto a visible la animación arranca sola.
       animation: 'eco-pane .24s var(--ease) both',
-      ...(isPhone ? null : { borderRadius: 22, background: t.card }),
+      ...(isPhone ? null : { borderRadius: mini ? 16 : 22, background: t.card }),
     };
   };
 
@@ -417,21 +433,42 @@ export function AgentDetail({
     window.addEventListener('pointercancel', up);
   };
   const dividerSize = isMobileNow() ? 10 : 5;
+  const splitControls = hasSplit && (
+    <div className="eco-seg eco-seg--sm eco-seg--icons">
+      <button type="button" className="eco-seg__item" title={tr('detail.split.swap')} aria-label={tr('detail.split.swap')} onClick={split.swap}>
+        <IconSwap size={15}/>
+      </button>
+      <button
+        type="button" className="eco-seg__item"
+        title={splitDir === 'row' ? tr('detail.split.stack') : tr('detail.split.side_by_side')}
+        aria-label={splitDir === 'row' ? tr('detail.split.stack') : tr('detail.split.side_by_side')}
+        onClick={() => setSplitDir(splitDir === 'row' ? 'column' : 'row')}>
+        {splitDir === 'row' ? <IconSplitV size={15}/> : <IconSplitH size={15}/>}
+      </button>
+    </div>
+  );
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative' }}>
       <GitBusyToast bubbleId={bubble.id}/>
       {!hideChrome && !isPhone && (
-      <div style={{ flexShrink: 0, display: 'flex', flexDirection: 'column', gap: 14, padding: '20px 28px 14px' }}>
-        <header className="eco-page-head">
-          <IconBtn icon={solo ? IconArrowL : IconOverview} size={44} onClick={onBack} title={tr('nav.dashboard')} style={{ background: t.card, alignSelf: 'center' }}/>
-          <div className="eco-page-head__main">
+      <div ref={headRef} style={{
+        flexShrink: 0, display: 'flex', flexDirection: 'column',
+        gap: mini ? 8 : 14, padding: mini ? '8px 12px 8px' : '20px 28px 14px',
+      }}>
+        <header className="eco-page-head" style={mini ? { flexWrap: 'nowrap', alignItems: 'center', gap: 10 } : undefined}>
+          <IconBtn icon={solo ? IconArrowL : IconOverview} size={mini ? 36 : 44} onClick={onBack} title={tr('nav.dashboard')} style={{ background: t.card, alignSelf: 'center' }}/>
+          <div className="eco-page-head__main" style={mini ? { flexBasis: 0 } : undefined}>
+            {!mini && (
             <div
               className="eco-eyebrow eco-truncate"
               title={`${bubble.workspace || '—'} · ${tr('detail.header.id')} ${bubble.id}`}>
               {tr('nav.section.agents')} / {bubble.workspace ? bubble.workspace.split('/').filter(Boolean).pop() : '—'} · {tr('detail.header.id')} {bubble.id.slice(0, 10)}
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 6 }}>
+            )}
+            <div style={mini
+              ? { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'nowrap', overflow: 'hidden' }
+              : { display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginTop: 6 }}>
               {renaming ? (
                 <input
                   autoFocus
@@ -449,21 +486,32 @@ export function AgentDetail({
                 <h1
                   className="eco-title eco-title--md eco-truncate"
                   onDoubleClick={() => { setDraft(bubble.title); setRenaming(true); }}
-                  title={tr('dash.bubble.rename_tip')}
-                  style={{ cursor: 'text', minWidth: 0, maxWidth: '100%', paddingBottom: 4, marginTop: 0 }}>
+                  title={mini
+                    ? `${bubble.workspace || '—'} · ${tr('detail.header.id')} ${bubble.id}`
+                    : tr('dash.bubble.rename_tip')}
+                  style={mini
+                    ? { cursor: 'text', minWidth: 60, flex: '0 1 auto', fontSize: 19, letterSpacing: '-.015em', margin: 0, paddingBottom: 0 }
+                    : { cursor: 'text', minWidth: 0, maxWidth: '100%', paddingBottom: 4, marginTop: 0 }}>
                   {bubble.title}
                 </h1>
               )}
-              <span className="eco-chip">
-                <span className="eco-dot" style={{ background: sColor }}/>
-                {STATE_LABELS_I18N[state] || tr('state.idle')}
-              </span>
+              {/* En el mini el título no se leía: el estado queda como punto y
+                  grupo/categorías se ven desde el menú "⋯". */}
+              {mini ? (
+                <span className="eco-dot" title={STATE_LABELS_I18N[state] || tr('state.idle')}
+                  style={{ background: sColor, flexShrink: 0 }}/>
+              ) : (
+                <span className="eco-chip">
+                  <span className="eco-dot" style={{ background: sColor }}/>
+                  {STATE_LABELS_I18N[state] || tr('state.idle')}
+                </span>
+              )}
               <ListenReplyButton bubbleId={bubble.id}/>
-              {bubbleGroup && (
+              {!mini && bubbleGroup && (
                 <GroupChip group={bubbleGroup} title={tr('group.change_tooltip')}
                   onClick={() => setMenuOpen((o) => !o)}/>
               )}
-              {bubbleCategories.map((category) => (
+              {!mini && bubbleCategories.map((category) => (
                 <button
                   key={category.id}
                   type="button"
@@ -477,11 +525,21 @@ export function AgentDetail({
               ))}
             </div>
           </div>
-          <div className="eco-page-head__actions" style={{ position: 'relative' }}>
+          {oneRow && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+              {tabButtons}
+              {splitControls}
+            </div>
+          )}
+          {oneRow && sidebarCollapsed && (
+            <ContextChips bubble={bubble} filesCount={filesChanged.length} dense="min"
+              onExpand={() => setSidebarCollapsed(() => false)}/>
+          )}
+          <div className="eco-page-head__actions" style={{ position: 'relative', ...(mini ? { flexWrap: 'nowrap', flexShrink: 0, gap: 6 } : null) }}>
             <RemoteControlNavButton bubble={bubble}/>
             {bubble.workspace && <ServerHeaderControl bubbleId={bubble.id} workspace={bubble.workspace}/>}
             <IconBtn
-              icon={IconMore} size={44} active={menuOpen}
+              icon={IconMore} size={mini ? 36 : 44} active={menuOpen}
               style={{ background: menuOpen ? t.hover : t.card }}
               onClick={(e) => { e.stopPropagation(); setMenuOpen((o) => !o); }}/>
             {menuOpen && (
@@ -501,27 +559,18 @@ export function AgentDetail({
             )}
           </div>
         </header>
-        <div className="eco-tabs">
+        {!oneRow && (
+        <div className={mini ? 'eco-tabs eco-dock-scroll' : 'eco-tabs'}
+          style={mini ? { flexWrap: 'nowrap', overflowX: 'auto', gap: 6 } : undefined}>
           {tabButtons}
           <div className="eco-spacer"/>
           {sidebarCollapsed && (
-            <ContextChips bubble={bubble} filesCount={filesChanged.length} onExpand={() => setSidebarCollapsed(() => false)}/>
+            <ContextChips bubble={bubble} filesCount={filesChanged.length} dense={mini ? 'min' : false}
+              onExpand={() => setSidebarCollapsed(() => false)}/>
           )}
-          {hasSplit && (
-            <div className="eco-seg eco-seg--sm eco-seg--icons">
-              <button type="button" className="eco-seg__item" title={tr('detail.split.swap')} aria-label={tr('detail.split.swap')} onClick={split.swap}>
-                <IconSwap size={15}/>
-              </button>
-              <button
-                type="button" className="eco-seg__item"
-                title={splitDir === 'row' ? tr('detail.split.stack') : tr('detail.split.side_by_side')}
-                aria-label={splitDir === 'row' ? tr('detail.split.stack') : tr('detail.split.side_by_side')}
-                onClick={() => setSplitDir(splitDir === 'row' ? 'column' : 'row')}>
-                {splitDir === 'row' ? <IconSplitV size={15}/> : <IconSplitH size={15}/>}
-              </button>
-            </div>
-          )}
+          {splitControls}
         </div>
+        )}
       </div>
       )}
 
@@ -723,7 +772,7 @@ export function AgentDetail({
           se dibuja como `position:absolute; inset:0` sobre el panel activo. */}
       <div style={{
         flex: 1, display: 'flex', overflow: 'hidden', position: 'relative',
-        ...(isPhone || hideChrome ? null : { padding: '0 18px 18px', gap: 18 }),
+        ...(isPhone || hideChrome ? null : mini ? { padding: '0 8px 8px', gap: 8 } : { padding: '0 18px 18px', gap: 18 }),
       }}>
         <div ref={splitRef} style={{
           flex: 1, minWidth: 0, overflow: 'hidden', position: 'relative',
@@ -757,7 +806,7 @@ export function AgentDetail({
             visible={split.open.includes('browser')} slot={slotStyle('browser')}
             bubbleId={bubble.id} workspace={bubble.workspace}
             immersive={hideChrome}
-            onToggleImmersive={isPhone ? () => setBrowserImmersive((v) => !v) : undefined}
+            onToggleImmersive={isPhone || mini ? () => setBrowserImmersive((v) => !v) : undefined}
           />
           <KeepAliveServer
             visible={split.open.includes('server')} slot={slotStyle('server')}
@@ -923,6 +972,9 @@ const activeTermByBubble = new Map<string, string>();
 
 function TerminalTabs({ bubble }: { bubble: Bubble }) {
   const tr = useT();
+  // iPad mini: las pestañas viajan en la fila de la barra de teclas en vez de
+  // ocupar una fila propia arriba del terminal.
+  const mini = useIsMiniTablet();
   const [extras, setExtras] = useState<ExtraTerm[]>(() => readExtraTerms(bubble.id));
   const [activeId, setActiveId] = useState<string>(() => activeTermByBubble.get(bubble.id) ?? 'main');
 
@@ -980,31 +1032,39 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
     ...extras.map((x) => ({ id: x.id, label: x.label, closable: true, agent: 'none' as const })),
   ];
 
+  const strip = (
+    <>
+      {tabs.map((tab) => (
+        <TermTabBtn
+          key={tab.id}
+          active={tab.id === activeId}
+          onClick={() => setActiveId(tab.id)}
+          onClose={tab.closable ? () => closeShell(tab.id) : undefined}
+        >{tab.label}</TermTabBtn>
+      ))}
+      <button
+        type="button"
+        onClick={addShell}
+        title={tr('detail.terminal.new_tooltip')}
+        className="eco-subtab eco-subtab--add"
+        style={{ marginLeft: 4, flexShrink: 0 }}
+      >{tr('detail.terminal.new_btn')}</button>
+    </>
+  );
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0 }}>
       {/* Con 3-4 shells abiertos la tira desborda en el teléfono: scroll
           horizontal sin barra visible, igual que el sub-nav de Git. */}
-      <div className="eco-dock-scroll" style={{
-        display: 'flex', alignItems: 'center', gap: 4,
-        padding: '12px 16px 8px',
-        overflowX: 'auto', flexShrink: 0,
-      }}>
-        {tabs.map((tab) => (
-          <TermTabBtn
-            key={tab.id}
-            active={tab.id === activeId}
-            onClick={() => setActiveId(tab.id)}
-            onClose={tab.closable ? () => closeShell(tab.id) : undefined}
-          >{tab.label}</TermTabBtn>
-        ))}
-        <button
-          type="button"
-          onClick={addShell}
-          title={tr('detail.terminal.new_tooltip')}
-          className="eco-subtab eco-subtab--add"
-          style={{ marginLeft: 4 }}
-        >{tr('detail.terminal.new_btn')}</button>
-      </div>
+      {!mini && (
+        <div className="eco-dock-scroll" style={{
+          display: 'flex', alignItems: 'center', gap: 4,
+          padding: '12px 16px 8px',
+          overflowX: 'auto', flexShrink: 0,
+        }}>
+          {strip}
+        </div>
+      )}
       <div style={{ position: 'relative', flex: 1, minHeight: 0 }}>
         {tabs.map((tab) => (
           <div
@@ -1016,13 +1076,14 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
             }}
           >
             {tab.agent === 'codex'
-              ? <CodexPane bubble={bubble} mounted={mounted.has(tab.id)}/>
+              ? <CodexPane bubble={bubble} mounted={mounted.has(tab.id)} keyBarLeading={mini ? strip : undefined}/>
               : mounted.has(tab.id) && (
                   <RealTerminal
                     workspace={bubble.workspace}
                     bubbleId={bubble.id}
                     ptyId={tab.id}
                     agent={tab.agent}
+                    keyBarLeading={mini ? strip : undefined}
                   />
                 )}
           </div>
@@ -1034,7 +1095,7 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
 
 // Si el CLI de Codex no está instalado no spawneamos PTY: un `command not
 // found` crudo en una pestaña fija es peor que decir cómo instalarlo.
-function CodexPane({ bubble, mounted }: { bubble: Bubble; mounted: boolean }) {
+function CodexPane({ bubble, mounted, keyBarLeading }: { bubble: Bubble; mounted: boolean; keyBarLeading?: React.ReactNode }) {
   const { t, effectiveMode } = useTheme();
   const isLight = isLightTheme(effectiveMode);
   const tr = useT();
@@ -1056,7 +1117,15 @@ function CodexPane({ bubble, mounted }: { bubble: Bubble; mounted: boolean }) {
         flex: 1, display: 'flex', flexDirection: 'column',
         alignItems: 'center', justifyContent: 'center', gap: 12,
         padding: 24, background: terminalBg(t, isLight), color: terminalFg(t, isLight),
+        position: 'relative',
       }}>
+        {/* Sin terminal no hay barra de teclas: las pestañas van arriba. */}
+        {keyBarLeading && (
+          <div className="eco-dock-scroll" style={{
+            position: 'absolute', top: 8, left: 8, right: 8,
+            display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto',
+          }}>{keyBarLeading}</div>
+        )}
         <div style={{ fontFamily: t.fontSans, fontSize: 14, fontWeight: 500 }}>
           {tr('detail.terminal.codex.missing.title')}
         </div>
@@ -1088,6 +1157,7 @@ function CodexPane({ bubble, mounted }: { bubble: Bubble; mounted: boolean }) {
       bubbleId={bubble.id}
       ptyId="codex"
       agent="codex"
+      keyBarLeading={keyBarLeading}
     />
   );
 }
@@ -1445,7 +1515,10 @@ function CollapsibleSection({
 
 // Panel de contexto colapsado: chips compactos en la fila de tabs (rama, PR,
 // contexto del agente, skills). Cualquiera reabre el panel.
-function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesCount: number; onExpand: () => void }) {
+// `dense` (iPad mini): chips más bajos y sin textos largos, para que entren en
+// la fila del título. `'min'` (título + tabs + chips en una fila): solo PR y
+// contexto; rama y skills siguen a un toque en el panel lateral.
+function ContextChips({ bubble, filesCount, onExpand, dense = false }: { bubble: Bubble; filesCount: number; onExpand: () => void; dense?: boolean | 'min' }) {
   const t = useTokens();
   const tr = useT();
   const ws = bubble.workspace || '';
@@ -1466,16 +1539,17 @@ function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesC
     : tr('prs.banner.state.ready');
   const checksFailed = !!pr?.checks && pr.checks.failed > 0;
   const label = tr('detail.sidebar.show');
+  const chipStyle = dense ? { height: 32, padding: '0 10px' } : undefined;
   return (
-    <div className="eco-ctxchips">
-      <button type="button" className="eco-chip eco-chip--btn eco-chip--lg eco-mono" onClick={onExpand} title={label}>
-        <IconBranch size={13}/><span className="eco-truncate" style={{ maxWidth: 180 }}>{branches?.current ?? '–'}</span>
-      </button>
+    <div className="eco-ctxchips" style={dense ? { flexWrap: 'nowrap', gap: 6, flexShrink: 0 } : undefined}>
+      {(dense !== 'min' || !pr) && <button type="button" className="eco-chip eco-chip--btn eco-chip--lg eco-mono" onClick={onExpand} title={label} style={chipStyle}>
+        <IconBranch size={13}/><span className="eco-truncate" style={{ maxWidth: dense ? 130 : 180 }}>{branches?.current ?? '–'}</span>
+      </button>}
       {pr && (
-        <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={pr.title}>
+        <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={`${prLabel} · ${pr.title}`} style={chipStyle}>
           <span className="eco-dot" style={{ background: prColor }}/>
           <span className="eco-mono">#{pr.number}</span>
-          <span style={{ color: prColor }}>{prLabel}</span>
+          {!dense && <span style={{ color: prColor }}>{prLabel}</span>}
           {pr.checks && pr.checks.total > 0 && (
             <span className={checksFailed ? undefined : 'eco-faint'} style={checksFailed ? { color: t.err } : undefined}>
               {pr.checks.passed}/{pr.checks.total}
@@ -1483,7 +1557,7 @@ function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesC
           )}
         </button>
       )}
-      {(pct != null || filesCount > 0) && <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={label}>
+      {(pct != null || filesCount > 0) && <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={label} style={chipStyle}>
         <span className="eco-dot" style={{ background: working ? t.ok : t.text3 }}/>
         {pct != null && (
           <>
@@ -1493,12 +1567,14 @@ function ContextChips({ bubble, filesCount, onExpand }: { bubble: Bubble; filesC
         )}
         {filesCount > 0 && <span className="eco-faint eco-mono">{filesCount}</span>}
       </button>}
-      <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={label}>
+      {dense !== 'min' && <>
+      <button type="button" className="eco-chip eco-chip--btn eco-chip--lg" onClick={onExpand} title={label} style={chipStyle}>
         <IconZap size={13}/><span className="eco-mono">{skills.length}</span>
       </button>
       <button type="button" className="eco-iconbtn eco-iconbtn--soft" onClick={onExpand} title={label} aria-label={label}>
         <IconChevD size={14}/>
       </button>
+      </>}
     </div>
   );
 }

@@ -11,16 +11,31 @@ import { useEffect, useState } from 'react';
 // en el escritorio, sin necesidad del teléfono.
 export const MOBILE_QUERY = '(pointer: coarse), (max-width: 820px)';
 
+// Solo en dev: `?touch=1` en la URL (queda en eco.debug.touch; `?touch=0` lo
+// apaga) hace que `pointer: coarse` matchee con mouse, para ver el layout de
+// tablet en el navegador del escritorio. Vite elimina esto del build.
+const DEV_TOUCH = import.meta.env.DEV && typeof window !== 'undefined' && (() => {
+  try {
+    const p = new URLSearchParams(window.location.search).get('touch');
+    if (p !== null) window.localStorage.setItem('eco.debug.touch', p);
+    return window.localStorage.getItem('eco.debug.touch') === '1';
+  } catch { return false; }
+})();
+
+function resolveQuery(query: string): string {
+  return DEV_TOUCH ? query.replace(/\(pointer: coarse\)/g, '(min-width: 0px)') : query;
+}
+
 export function matches(query: string): boolean {
   if (typeof window === 'undefined' || !window.matchMedia) return false;
-  return window.matchMedia(query).matches;
+  return window.matchMedia(resolveQuery(query)).matches;
 }
 
 export function useMediaQuery(query: string): boolean {
   const [on, setOn] = useState(() => matches(query));
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
-    const mq = window.matchMedia(query);
+    const mq = window.matchMedia(resolveQuery(query));
     const onChange = () => setOn(mq.matches);
     onChange();
     mq.addEventListener?.('change', onChange);
@@ -34,6 +49,16 @@ export function useMediaQuery(query: string): boolean {
 // 932×430, así que pasa el min-width pero no el min-height. Un iPad es
 // 820×1180 en vertical y 1180×820 en horizontal — pasa siempre.
 export const TABLET_QUERY = '(pointer: coarse) and (min-width: 768px) and (min-height: 700px)';
+
+// iPad mini acostado (o en ventana partida): tablet, pero con ~744pt de alto.
+// El encabezado de tablet se llevaba la mitad de la pantalla, así que acá el
+// detalle usa barras compactas. Un iPad de 11" acostado mide 820+ de alto y no
+// entra; el escritorio tampoco (pointer: fine).
+export const MINI_TABLET_QUERY = `${TABLET_QUERY} and (max-height: 800px)`;
+
+export function useIsMiniTablet(): boolean {
+  return useMediaQuery(MINI_TABLET_QUERY);
+}
 
 export function useIsMobile(): boolean {
   return useMediaQuery(MOBILE_QUERY);

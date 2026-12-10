@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type DragEvent } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -33,12 +33,14 @@ type Props = {
   ptyId?: string;
   // Qué CLI auto-arranca el backend en este PTY. 'none' = shell pelado.
   agent?: AgentCli;
+  // Se dibuja al inicio de la barra de teclas táctil.
+  keyBarLeading?: ReactNode;
 };
 
 // TOKEN se resuelve por llamada (no por módulo) para que funcione tanto en
 // dev (env de Vite) como en Electron empaquetado (preload IPC).
 
-export function RealTerminal({ workspace, bubbleId, resetKey = 0, ptyId = 'main', agent = 'claude' }: Props) {
+export function RealTerminal({ workspace, bubbleId, resetKey = 0, ptyId = 'main', agent = 'claude', keyBarLeading }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const scrollTrackRef = useRef<HTMLDivElement>(null);
   const scrollThumbRef = useRef<HTMLDivElement>(null);
@@ -632,6 +634,7 @@ export function RealTerminal({ workspace, bubbleId, resetKey = 0, ptyId = 'main'
           }}
           fontSize={prefs.fontSize}
           onFontSize={setTermFontSize}
+          leading={keyBarLeading}
         />
       )}
       {(status !== 'open') && (
