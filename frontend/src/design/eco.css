@@ -687,6 +687,21 @@ select.eco-field { padding-right: 32px; }
 .eco-agent-tile { transition: transform .2s var(--ease); }
 .eco-agent-tile.is-on { transform: scale(1.19); z-index: 1; }
 .eco-agent-tile.is-busy { animation: eco-ring 1.6s ease-out infinite; }
+/* Táctil: agrandarse solo no alcanzaba para saber en qué agente estás. Fondo
+   con acento + barrita al costado (en el riel y en la lista expandida). */
+@media (pointer: coarse) {
+  .eco-agent-tile.is-on { background: color-mix(in srgb, var(--ac) 30%, var(--raised)); }
+  .eco-agent-tile.is-on::before {
+    content: ''; position: absolute; left: -8px; top: 20%; bottom: 20%;
+    width: 3px; border-radius: 2px; background: var(--ac);
+  }
+  .eco-agent-row { position: relative; }
+  .eco-agent-row.is-on { background: color-mix(in srgb, var(--ac) 20%, var(--card)); }
+  .eco-agent-row.is-on::before {
+    content: ''; position: absolute; left: 0; top: 22%; bottom: 22%;
+    width: 3px; border-radius: 2px; background: var(--ac);
+  }
+}
 .eco-agent-tile__code { font-size: 12.5px; font-weight: 600; line-height: 1.15; }
 .eco-agent-tile__num { font-family: var(--font-mono); font-size: 9.5px; line-height: 1.1; color: var(--tx2); }
 /* Borde de categorías: el fondo (color o arcos) se enmascara al grosor del borde. */

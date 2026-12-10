@@ -9,7 +9,7 @@ import { writeToBubblePty } from '@/lib/pty-bridge';
 import { takeBrowserUrl, hasRecentBrowserActivity } from '@/lib/browser-pending';
 import { useBrowserZoom } from '@/lib/browser-zoom';
 import { useT } from '@/hooks/useI18n';
-import { useIsPhone, useIsPhoneLandscape, isPhoneNow } from '@/hooks/useMediaQuery';
+import { useIsPhone, useIsPhoneLandscape, useIsMiniTablet, isPhoneNow } from '@/hooks/useMediaQuery';
 import { BrowserTabBar } from './BrowserPanel/BrowserTabBar';
 import { BrowserMirror } from './BrowserPanel/BrowserMirror';
 import { ViewportMenu } from './BrowserPanel/ViewportMenu';
@@ -128,7 +128,11 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  const narrow = (isPhone && !compact) || (!isPhone && tight);
+  // iPad mini: la misma barra única del teléfono de pie; la página se lleva el alto.
+  const mini = useIsMiniTablet();
+  const narrow = (isPhone && !compact) || mini || (!isPhone && tight);
+  // Tira de pestañas a demanda (detrás del contador) en vez de una fila fija.
+  const tabsOnDemand = isPhone || mini;
   const [moreOpen, setMoreOpen] = useState(false);
   const [tabStripOpen, setTabStripOpen] = useState(false);
   const hasNativeDevTools = canEmbedArbitrarySites();
@@ -461,7 +465,7 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
         <BrowserMirror bubbleId={bubbleId} onExit={() => { mirrorDismissed.current = true; setMirror(false); }}/>
       )}
       {/* Tab bar */}
-      {!immersive && (!isPhone || tabStripOpen) && (
+      {!immersive && (!tabsOnDemand || tabStripOpen) && (
         <BrowserTabBar
           tabs={tabs}
           activeTabId={activeTabId}
@@ -476,7 +480,7 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
           (presets de viewport, zoom) no se dibujan. */}
       <div style={{
         display: immersive ? 'none' : 'flex', alignItems: 'center', gap: 4,
-        padding: compact ? '4px 8px' : narrow ? '6px 8px' : '6px 14px 10px',
+        padding: compact ? '4px 8px' : mini ? '6px 8px 6px' : narrow ? '6px 8px' : '6px 14px 10px',
       }}>
         <button
           type="button"
@@ -524,7 +528,7 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
           disabled={!draft.trim()}
           className="eco-btn eco-btn--solid"
           style={{ margin: '0 2px', ...(compact ? { height: 32 } : null) }}>{tr('browser.go')}</button>}
-        {isPhone && (
+        {tabsOnDemand && (
           <button
             type="button"
             onClick={() => setTabStripOpen((v) => !v)}
@@ -575,7 +579,7 @@ export function BrowserPanel({ bubbleId, workspace, immersive = false, onToggleI
       <div style={{ flex: 1, position: 'relative', minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div style={{
           flex: 1, position: 'relative', minHeight: 0,
-          ...(inset ? { margin: '0 10px 10px', borderRadius: 14, overflow: 'hidden', background: t.raised } : null),
+          ...(inset ? { margin: mini ? '0 6px 6px' : '0 10px 10px', borderRadius: mini ? 11 : 14, overflow: 'hidden', background: t.raised } : null),
         }}>
           {tabs.map((tab) => (
             <TabContent
