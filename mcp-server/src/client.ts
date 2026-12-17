@@ -173,6 +173,7 @@ export type CreateBubbleResult = {
   bubbleId: string;
   workspace: string | null;
   worktreePath: string | null;
+  initialDelivery?: { delivered: boolean | null; blockedReason?: string };
   group?: { id: string; name: string } | null;
 };
 
@@ -184,8 +185,9 @@ export type SendToBubbleResult = {
   spawned: boolean;
   agentWasBusy: boolean;
   readyAfterMs: number;
+  blockedReason?: string;
   ready: boolean;
-  /** true = el transcript registró el prompt; false = no apareció (ver `terminal`); null = no verificable (Codex / agente ocupado). */
+  /** true = el transcript registró el prompt; false = no apareció (ver `terminal`); null = recepción sin confirmar. */
   delivered: boolean | null;
   terminal?: string;
 };
@@ -284,7 +286,7 @@ export async function createBubble(input: CreateBubbleInput): Promise<CreateBubb
   if (input.agent) body.agent = input.agent;
   if (input.group) body.group = input.group;
   // Con `group` nuevo el backend espera a que la UI cree el grupo.
-  return (await call('/bubble/create', { method: 'POST', body, timeoutMs: 20_000 })) as CreateBubbleResult;
+  return (await call('/bubble/create', { method: 'POST', body, timeoutMs: input.agent === 'codex' && input.initialPrompt ? 48_000 : 20_000 })) as CreateBubbleResult;
 }
 
 // El backend espera el cold start del CLI (hasta 15 s) antes de responder.

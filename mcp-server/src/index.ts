@@ -32,7 +32,7 @@ FLUJO TÍPICO
 ESTADOS de get_bubble/wait_for_bubble: working (terminal produciendo output) · waiting_input (terminó su turno, espera instrucciones) · waiting_permission (tool pendiente con el terminal quieto = prompt de permiso o pregunta → answer_bubble) · idle (quieto, sin transcript) · offline (sin terminal; send_to_bubble lo arranca) · archived.
 
 REGLAS
-- Si send_to_bubble devuelve "NO registró el prompt", un diálogo de Claude Code lo interceptó: mirá el terminal que te devuelve, resolvelo con answer_bubble ("enter"/"esc"/"1"...) y reenviá.
+- Si el envío queda bloqueado o sin confirmar, verificá con get_bubble el historial y el diálogo del agente correcto. Nunca envíes Enter, permisos o un segundo encargo a ciegas.
 - wait_for_bubble vence a los timeout_s (default 55, máx 600): si dice que venció, volvé a llamarla; no asumas que terminó.
 - interrupt_bubble corta el turno (esc) o el proceso (ctrl_c). answer_bubble responde prompts interactivos.
 - Las categorías se crean desde la UI de Eco; set_bubble_category solo asigna existentes (nombre sin distinguir mayúsculas/acentos, o id). list_categories las lista.

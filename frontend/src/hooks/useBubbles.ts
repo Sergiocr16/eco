@@ -153,13 +153,17 @@ function persist(bubbles: Bubble[], activeId: string | null) {
   } catch { /* quota or disabled */ }
 }
 
+type CreateBubbleOptions = Partial<Pick<Bubble, 'id' | 'title' | 'workspace' | 'agent' | 'baseBranch' | 'groupId'>> & {
+  focus?: boolean;
+};
+
 export type UseBubblesResult = {
   bubbles: Bubble[];
   // La primera carga del servidor terminó (bien o mal): la UI ya puede mostrarse.
   hydrated: boolean;
   activeBubble: Bubble | null;
   activeBubbleId: string | null;
-  createBubble: (opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string; groupId?: string }) => Bubble;
+  createBubble: (opts?: CreateBubbleOptions) => Bubble;
   removeBubble: (id: string) => void;
   archiveBubble: (id: string) => void;
   unarchiveBubble: (id: string) => void;
@@ -381,7 +385,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
     return () => { offUpdated(); offDeleted(); };
   }, [userId]);
 
-  const createBubble = useCallback((opts?: { id?: string; title?: string; workspace?: string; focus?: boolean; baseBranch?: string; groupId?: string }): Bubble => {
+  const createBubble = useCallback((opts?: CreateBubbleOptions): Bubble => {
     const accent = nextAccent(bubbles);
     const workspace = opts?.workspace ?? defaultWorkspace;
     const baseBranch = opts?.baseBranch?.trim() || undefined;
@@ -412,6 +416,7 @@ export function useBubbles(defaultWorkspace = '', userId: string | null = null):
       createdAt: Date.now(),
       updatedAt: Date.now(),
       baseBranch,
+      ...(opts?.agent ? { agent: opts.agent } : {}),
       ...(opts?.groupId ? { groupId: opts.groupId } : {}),
     };
     setBubbles((prev) => [...prev, bubble]);

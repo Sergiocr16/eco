@@ -20,10 +20,11 @@ import {
 } from './bubbles-index.js';
 import { logEvent, queryEvents, AUDIT_EVENT_TYPES, type AuditEventType } from './audit-log.js';
 import {
-  attachPtyServer, killBubblePty, killBubbleTerminal, getBubblePtyBuffer, injectPromptToBubble, runningPtyBubbleIds,
+  attachPtyServer, killBubblePty, killBubbleTerminal, getBubblePtyBuffer, ensureBubblePty, injectPromptToBubble, runningPtyBubbleIds,
   busyPtyBubbleIds, listPtySessions, getPtySession, getPtyTail, sendKeysToPty, waitForPtyIdle, ptyIdForAgent, type AgentCli,
 } from './pty-server.js';
 import { findLatestTranscript, getClaudeTranscriptState, readConversation } from './claude-transcript.js';
+import { getCodexTranscriptState, readCodexConversation } from './codex-transcript.js';
 import { ptyTailToText } from './strip-ansi.js';
 import { getWorktree, removeWorktree, ensureWorktree, pruneCleanWorktrees, worktreeBranchName } from './worktree-manager.js';
 import * as gitOps from './git-ops.js';
@@ -1925,6 +1926,7 @@ app.post('/bubble/create', async (req: Request, res: Response) => {
 
   const openAction: ClientAction = {
     kind: 'open_bubble',
+    ...(agent ? { agent } : {}),
     id: bubbleId,
     title: title.trim(),
     focus: true,
@@ -1937,13 +1939,27 @@ app.post('/bubble/create', async (req: Request, res: Response) => {
   // La creación se audita en /bubbles/sync (el frontend materializa la bubble y
   // la sincroniza) para no duplicar el evento.
 
-  // Si vino prompt inicial, spawneamos el PTY server-side y le tipeamos el
-  // texto cuando claude CLI esté listo (~5 s cold start). El user descubre
-  // la conversación ya en marcha al entrar a la bubble — NO le robamos el
-  // foco con un switch automático. Requiere worktreePath (worktree creado
-  // arriba) o cae al primer workspace permitido. Fire-and-forget.
-  if (initialPrompt && workspace) {
-    injectPromptToBubble(bubbleId, creatorId, workspace, initialPrompt, agent ?? 'claude').catch((e) => {
+  // Una bubble creada se devuelve incluso si el CLI no pudo recibir el encargo.
+  // Reintentar la creación perdería la asociación con el worktree original.
+  let initialDelivery: { delivered: boolean | null; blockedReason?: string } | undefined;
+  if (agent === 'codex') {
+    if (!workspace || !worktreePath || getWorktree(bubbleId) !== worktreePath) {
+      if (initialPrompt) initialDelivery = { delivered: false, blockedReason: 'No hay worktree de destino.' };
+    } else {
+      try {
+        if (initialPrompt) {
+          const result = await sendAgentPrompt(bubbleId, creatorId, workspace, initialPrompt, agent);
+          initialDelivery = { delivered: result.delivered, blockedReason: result.blockedReason };
+        } else {
+          ensureBubblePty(bubbleId, workspace, creatorId, agent);
+        }
+      } catch (err) {
+        console.error('[bubble/create] codex:', err);
+        initialDelivery = { delivered: null, blockedReason: 'Revisá el arranque de Codex en esta misma bubble.' };
+      }
+    }
+  } else if (initialPrompt && workspace) {
+    injectPromptToBubble(bubbleId, creatorId, workspace, initialPrompt, 'claude').catch((e) => {
       console.error('[bubble/create] injectPromptToBubble failed:', e);
     });
   }
@@ -1953,6 +1969,7 @@ app.post('/bubble/create', async (req: Request, res: Response) => {
     bubbleId,
     workspace: workspace ?? null,
     worktreePath,
+    initialDelivery,
     group: groupInfo ? { id: groupInfo.id, name: groupInfo.name } : null,
   });
 });
@@ -2023,15 +2040,23 @@ app.post('/bubble/send', async (req: Request, res: Response) => {
     return errResponse(res, 403, 'workspace.not_allowed', 'Workspace no permitido');
   }
   try {
-    const t0 = Date.now();
-    const r = await injectPromptToBubble(bubbleId, bubble.ownerId, bubble.workspace, text, agent ?? 'claude');
-    const delivery = await confirmPromptDelivery(bubbleId, r.ptyId, agent ?? 'claude', t0, r.agentWasBusy);
-    res.json({ ok: true, bubbleId, workspace: bubble.workspace || null, ...r, ...delivery });
+    const result = await sendAgentPrompt(bubbleId, bubble.ownerId, bubble.workspace, text, agent ?? 'claude');
+    res.json({ ok: true, bubbleId, workspace: bubble.workspace || null, ...result });
   } catch (e) {
     console.error('[bubble/send] injectPromptToBubble failed:', e);
     return errResponse(res, 500, 'bubble.send_failed', 'No se pudo inyectar el prompt al PTY');
   }
 });
+
+async function sendAgentPrompt(id: string, owner: string | undefined, workspace: string, text: string, agent: AgentCli) {
+  const sentAt = Date.now();
+  const r = await injectPromptToBubble(id, owner, workspace, text, agent);
+  if (agent === 'codex' && !r.ready) {
+    return { ...r, delivered: false, blockedReason: r.blockedReason || 'Codex no está listo para recibir texto.' };
+  }
+  const delivery = await confirmPromptDelivery(id, r.ptyId, agent, sentAt, r.agentWasBusy, text);
+  return { ...r, ...delivery };
+}
 
 // "Listo" (output y luego quieto) no garantiza que el CLI estuviera en el
 // prompt: Claude Code abre diálogos al arrancar (nuevo MCP server del proyecto,
@@ -2050,10 +2075,25 @@ async function confirmPromptDelivery(
   agent: AgentCli,
   sentAt: number,
   agentWasBusy: boolean,
+  text: string,
 ): Promise<{ delivered: boolean | null; terminal?: string }> {
-  if (agent !== 'claude' || agentWasBusy) return { delivered: null };
+  if (agent === 'none' || (agent === 'claude' && agentWasBusy)) return { delivered: null };
   const session = getPtySession(bubbleId, ptyId);
   if (!session) return { delivered: null };
+  if (agent === 'codex') {
+    const dir = getWorktree(bubbleId);
+    if (!dir || path.resolve(session.cwd) !== path.resolve(dir)) return { delivered: null };
+    const deadline = Date.now() + 6500;
+    const expected = text.replace(/\r\n?/g, '\n').trim();
+    do {
+      const turn = readCodexConversation(dir, { lastTurns: 1, maxChars: 40000, notBefore: session.codexResumed ? undefined : session.startedAt })?.turns.at(-1);
+      if (turn?.userAt && Date.parse(turn.userAt) >= sentAt &&
+          turn.userText.replace(/\r\n?/g, '\n').trim() === expected) return { delivered: true };
+      await new Promise((r) => setTimeout(r, 350));
+    } while (Date.now() < deadline);
+    // Un historial retrasado no significa que convenga repetir el mensaje.
+    return { delivered: null };
+  }
   const deadline = sentAt + DELIVERY_CONFIRM_MS;
   for (;;) {
     const state = getClaudeTranscriptState(session.cwd, session.startedAt);
@@ -2108,14 +2148,20 @@ async function buildBubbleStatus(
     if (!s) return [];
     return [{ role, status: s.status, port: s.port, url: s.url, command: s.command, exitCode: s.exitCode, startedAt: s.startedAt, exitedAt: s.exitedAt }];
   });
-  const transcript = opts.transcript && opts.agent === 'claude' && cwd
-    ? getClaudeTranscriptState(cwd, agentPty?.startedAt)
-    : null;
-  const anyBusy = terminals.some((t) => t.busy);
+  const codex = opts.agent === 'codex';
+  const transcript = !opts.transcript ? null
+    : codex ? (worktree ? getCodexTranscriptState(worktree, agentPty?.codexResumed ? undefined : agentPty?.startedAt) : null)
+    : cwd ? getClaudeTranscriptState(cwd, agentPty?.startedAt) : null;
+  const anyBusy = agentPty?.busy || agentPty?.codexState === 'working';
   let state: BubbleState;
   let reason: string;
   if (bubble.archived) { state = 'archived'; reason = 'La bubble está archivada'; }
-  else if (terminals.length === 0) { state = 'offline'; reason = 'Sin terminal abierto (el agente no está corriendo)'; }
+  else if (codex && agentPty?.codexState === 'blocked') {
+    state = 'waiting_permission';
+    reason = 'Codex muestra un diálogo. Revisá el texto y las opciones antes de responder.';
+  }
+  else if (codex && !agentPty) { state = 'offline'; reason = 'No hay una terminal de Codex activa'; }
+  else if (!agentPty) { state = 'offline'; reason = 'Sin terminal abierto para el agente solicitado'; }
   else if (anyBusy) { state = 'working'; reason = 'El terminal está produciendo output ahora mismo'; }
   else if (transcript?.turnState === 'tool_pending') {
     state = 'waiting_permission';
@@ -2126,9 +2172,13 @@ async function buildBubbleStatus(
     state = 'working';
     reason = 'Hay un turno en curso en el transcript aunque el terminal esté quieto';
   }
-  else { state = 'idle'; reason = `Terminal quieto desde hace ${Math.round((agentPty?.idleForMs ?? terminals[0]!.idleForMs) / 1000)} s, sin transcript para precisar`; }
+  else if (codex && agentPty?.codexState === 'ready') {
+    state = 'waiting_input';
+    reason = 'Codex tiene el campo de entrada listo';
+  }
+  else { state = 'idle'; reason = `Terminal quieto desde hace ${Math.round((agentPty?.idleForMs ?? 0) / 1000)} s, sin transcript para precisar`; }
 
-  const tailSource = agentPty ? agentPtyId : terminals[0]?.ptyId;
+  const tailSource = agentPty ? agentPtyId : undefined;
   const lastOutput = tailSource ? ptyTailToText(getPtyTail(bubble.id, tailSource) ?? '', opts.lines) : '';
   const categories = getCategories(bubble.ownerId);
   const gitDir = worktree ?? (bubble.workspace || null);
@@ -2815,19 +2865,22 @@ app.get('/bubble/transcript', (req: Request, res: Response) => {
   const agentPtyId = ptyIdForAgent(agent);
   const agentPty = terminals.find((t) => t.ptyId === agentPtyId) ?? null;
   const cwd = agentPty?.cwd ?? getWorktree(bubble.id) ?? bubble.workspace;
-  const conversation = agent === 'claude' && cwd
+  const codexDir = agent === 'codex' ? getWorktree(bubble.id) : null;
+  const conversation = codexDir
+    ? readCodexConversation(codexDir, { lastTurns, maxChars, notBefore: agentPty?.codexResumed ? undefined : agentPty?.startedAt })
+    : agent === 'claude' && cwd
     ? readConversation(cwd, { lastTurns, includeTools, maxChars, notBefore: agentPty?.startedAt })
     : null;
   if (conversation) {
     return res.json({ ok: true, bubbleId: bubble.id, source: 'transcript', ...conversation });
   }
-  const raw = agentPty ? getPtyTail(bubble.id, agentPtyId, 128 * 1024) ?? '' : getBubblePtyBuffer(bubble.id);
+  const raw = agentPty ? getPtyTail(bubble.id, agentPtyId, 128 * 1024) ?? '' : '';
   const text = ptyTailToText(raw, 400).slice(-maxChars);
   res.json({
     ok: true, bubbleId: bubble.id, source: 'pty', text,
     note: agent === 'claude'
       ? 'No se encontró transcript de Claude Code para esta bubble; se devuelve la cola del terminal.'
-      : 'Codex no tiene lector de transcript; se devuelve la cola del terminal.',
+      : 'No se encontró historial de Codex para esta bubble. Se muestra su terminal si está activa.',
   });
 });
 

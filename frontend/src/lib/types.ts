@@ -31,6 +31,8 @@ export type Bubble = {
   id: string;
   title: string;
   workspace: string;
+  // Agente de inicio de la burbuja. Las burbujas anteriores abren Claude.
+  agent?: 'claude' | 'codex';
   sessionId: string | null;
   messages: Message[];
   status: BubbleStatus;

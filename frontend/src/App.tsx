@@ -325,6 +325,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
               id: action.id,
               title: action.title,
               focus: action.focus,
+              agent: action.agent,
               workspace: action.workspace,
               baseBranch: action.baseBranch ?? defaultBaseBranchForWorkspace(),
               groupId: action.groupId,
