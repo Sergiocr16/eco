@@ -16,7 +16,10 @@ Eco, así que requieren la app abierta.
 - **`create_bubble`** `{ title, workspace?, base_branch?, initial_prompt?, agent? }` —
   Crea una bubble con su worktree git aislado. Sin `workspace` se autodetecta
   desde el cwd. `initial_prompt` (multilínea OK) arranca al agente con una
-  tarea. `agent` hereda el CLI del caller (Claude o Codex) si se omite.
+  tarea. Para un pipeline de Codex, usá `agent: "codex"` en todas las llamadas
+  o configurá `ECO_MCP_AGENT=codex`. Eco abre esa pestaña e inicia Codex en el
+  worktree propio. Si el encargo inicial queda sin confirmar, conservá el ID de
+  la bubble y revisá su estado antes de volver a enviar.
 - **`list_bubbles`** `{ workspace?, include_archived?, category? }` — Lista las
   bubbles con estado resumido (trabajando / quieta / offline / archivada),
   categorías y workspace.
@@ -27,13 +30,16 @@ Eco, así que requieren la app abierta.
   Estado exacto: `working`, `waiting_input` (terminó su turno),
   `waiting_permission` (tool pendiente con el terminal quieto = prompt de
   permiso o pregunta), `idle`, `offline`, `archived`. Incluye el último mensaje
-  del agente (leído del transcript de Claude Code), terminales, dev servers,
+  del agente seleccionado, terminales, dev servers,
   git (rama, ahead/behind, archivos cambiados, último commit, PR) y la cola del
   terminal sin ANSI.
 - **`read_bubble_conversation`** `{ bubble_id, last_turns?, include_tools?, max_chars?, agent? }` —
-  Últimos N turnos (Usuario / Agente) desde el transcript de Claude Code,
-  aunque el agente esté offline. Con `include_tools` lista cada tool usada con
-  su input y resultado resumidos. Para Codex devuelve la cola del terminal.
+  Últimos N turnos, incluso cuando el agente está desconectado. Claude Code
+  admite `include_tools`. Para Codex se leen el mensaje y la respuesta final
+  de la sesión interactiva del worktree. Sin terminal activa, la búsqueda se
+  limita a 128 archivos en siete días. Si falta el historial se muestra la
+  salida de la terminal del agente, si sigue abierta. Al reabrir Codex se
+  intenta retomar la última sesión terminada del mismo worktree.
 - **`wait_for_bubble`** `{ bubble_id, timeout_s?=55, agent? }` — Espera a que
   el agente deje de trabajar (o hasta `timeout_s`, máx 600) y devuelve su
   estado y último mensaje. Si se vence, volvé a llamarla.
@@ -43,10 +49,11 @@ Eco, así que requieren la app abierta.
 - **`send_to_bubble`** `{ bubble_id, text, agent?, wait_s?=0 }` — Tipea un
   prompt (multilínea OK, viaja como bracketed paste = un solo mensaje) en el
   terminal del agente. Si el terminal no corría, lo arranca y espera a que el
-  CLI esté listo. Confirma la entrega contra el transcript del agente
-  (`delivered`): si un diálogo de Claude Code interceptó el prompt, devuelve
-  la pantalla para resolverlo con `answer_bubble` y reenviar. Con `wait_s > 0`
-  además espera la respuesta.
+  CLI esté listo. Con `wait_s > 0` también espera la respuesta. Para Codex
+  comprueba el campo antes del pegado y el borrador antes de enviar. La
+  entrega se confirma cuando el pedido figura en el historial. Si aparece
+  un diálogo o falta confirmación, consultá `get_bubble` y
+  `read_bubble_conversation` antes de responder o repetir el pedido.
 - **`answer_bubble`** `{ bubble_id, answer, agent? }` — Responde un prompt
   interactivo: teclas con nombre (`enter`, `esc`, `up`, `down`, `tab`,
   `ctrl_c`, `backspace`) o texto corto + Enter. En los permisos de Claude

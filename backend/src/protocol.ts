@@ -13,6 +13,7 @@ export type ClientAction =
     id: string;
     title: string;
     focus: boolean;
+    agent?: 'claude' | 'codex';
     workspace?: string;
     baseBranch?: string;
     groupId?: string;

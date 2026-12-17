@@ -17,7 +17,7 @@ import { groupOps, useBubbleGroups } from '@/hooks/useBubbleGroups';
 import { GroupChip, GroupMenuSection } from '@/components/GroupUi';
 import { GitPanel } from '@/components/GitPanel/GitPanel';
 import { GitMiniDock } from '@/components/GitMiniDock';
-import { AgentStateCard, useAgentStatus, CONTEXT_STANDARD, CONTEXT_LARGE } from '@/components/AgentSidebarCards';
+import { AgentStateCard, useAgentStatus, type AgentStatus, CONTEXT_STANDARD, CONTEXT_LARGE } from '@/components/AgentSidebarCards';
 import { ListenReplyButton } from '@/components/ListenReplyButton';
 import { prStateColor } from '@/components/GitMiniDock';
 import { useBranches } from '@/hooks/useBranches';
@@ -220,6 +220,8 @@ export function AgentDetail({
   // Acostado el teléfono tiene ~800px de ancho: ahí sí entran dos paneles.
   const compact = useIsPhoneLandscape();
   const split = useSplitPanels<Tab>(bubble.id, ALL_TABS, 'terminal', !isPhone || compact);
+  const terminal = useTerminalSelection(bubble);
+  const agentStatus = useAgentStatus(bubble.id, terminal.agent);
   const splitDir = useSplitDir();
   const hasSplit = split.open.length === 2;
   const canSplit = !isPhone || compact;
@@ -506,7 +508,7 @@ export function AgentDetail({
                   {STATE_LABELS_I18N[state] || tr('state.idle')}
                 </span>
               )}
-              <ListenReplyButton bubbleId={bubble.id}/>
+              <ListenReplyButton bubbleId={bubble.id} status={agentStatus}/>
               {!mini && bubbleGroup && (
                 <GroupChip group={bubbleGroup} title={tr('group.change_tooltip')}
                   onClick={() => setMenuOpen((o) => !o)}/>
@@ -532,7 +534,7 @@ export function AgentDetail({
             </div>
           )}
           {oneRow && sidebarCollapsed && (
-            <ContextChips bubble={bubble} filesCount={filesChanged.length} dense="min"
+            <ContextChips bubble={bubble} status={agentStatus} filesCount={filesChanged.length} dense="min"
               onExpand={() => setSidebarCollapsed(() => false)}/>
           )}
           <div className="eco-page-head__actions" style={{ position: 'relative', ...(mini ? { flexWrap: 'nowrap', flexShrink: 0, gap: 6 } : null) }}>
@@ -565,7 +567,7 @@ export function AgentDetail({
           {tabButtons}
           <div className="eco-spacer"/>
           {sidebarCollapsed && (
-            <ContextChips bubble={bubble} filesCount={filesChanged.length} dense={mini ? 'min' : false}
+            <ContextChips bubble={bubble} status={agentStatus} filesCount={filesChanged.length} dense={mini ? 'min' : false}
               onExpand={() => setSidebarCollapsed(() => false)}/>
           )}
           {splitControls}
@@ -651,7 +653,7 @@ export function AgentDetail({
             {/* El estado ya lo muestra el punto del AgentGlyph al lado: en el
                 teléfono este Pill es información repetida que gasta la línea. */}
             {!isPhone && <Pill color={sColor}>{STATE_LABELS_I18N[state] || tr('state.idle')}</Pill>}
-            {!isPhone && <ListenReplyButton bubbleId={bubble.id}/>}
+            {!isPhone && <ListenReplyButton bubbleId={bubble.id} status={agentStatus}/>}
             {/* Chips de categorías — clickeables: abren el menú para cambiarlas.
                 "arriba donde está el nombre", como pidió el user. */}
             {!compact && !isPhone && bubbleGroup && (
@@ -707,7 +709,7 @@ export function AgentDetail({
         <div style={{ display: 'flex', gap: compact ? 2 : 6, position: 'relative', alignItems: 'center' }}>
           {compact && <RemoteControlNavButton bubble={bubble}/>}
           {!isPhone && bubble.workspace && <ServerHeaderControl bubbleId={bubble.id} workspace={bubble.workspace}/>}
-          {isPhone && <ListenReplyButton bubbleId={bubble.id} compact/>}
+          {isPhone && <ListenReplyButton bubbleId={bubble.id} status={agentStatus} compact/>}
           {isPhone && (
             <IconBtn
               icon={IconLayers}
@@ -779,7 +781,7 @@ export function AgentDetail({
           display: 'flex', flexDirection: splitDir,
         }}>
           {split.open.includes('terminal') && (
-            <div style={slotStyle('terminal')}><TerminalTabs bubble={bubble}/></div>
+            <div style={slotStyle('terminal')}><TerminalTabs bubble={bubble} selection={terminal}/></div>
           )}
           {split.open.includes('git') && (
             <div style={slotStyle('git')}>
@@ -844,6 +846,7 @@ export function AgentDetail({
         </div>
         <AgentSidebar
           bubble={bubble}
+          agentStatus={agentStatus}
           filesChanged={filesChanged}
           onGoTab={(target) => { split.show(target); if (isPhone) setSidebarCollapsed(() => true); }}
           onRename={onRename}
@@ -964,22 +967,29 @@ function writeExtraTerms(bubbleId: string, terms: ExtraTerm[]) {
   } catch { /* noop */ }
 }
 
-// Terminal activa por burbuja, SOLO en memoria. TerminalTabs se desmonta al
-// cambiar de tab (Terminal → Git → Terminal), y sin esto perderías la pestaña
-// que estabas mirando. Deliberadamente NO se persiste: al abrir una burbuja
-// (app fresca) siempre caés en Claude, nunca en Codex ni en un shell suelto.
+// Recordar la selección si se vuelve a montar el detalle en esta sesión.
 const activeTermByBubble = new Map<string, string>();
 
-function TerminalTabs({ bubble }: { bubble: Bubble }) {
+function useTerminalSelection(bubble: Bubble) {
+  // Elegir antes del primer render evita montar también el PTY de Claude en Codex.
+  const defaultId = bubble.agent === 'codex' ? 'codex' : 'main';
+  const [activeId, setActiveId] = useState<string>(() => activeTermByBubble.get(bubble.id) ?? defaultId);
+  useEffect(() => { activeTermByBubble.set(bubble.id, activeId); }, [bubble.id, activeId]);
+  // Las shells auxiliares no tienen historial de agente propio.
+  const agent: NonNullable<Bubble['agent']> = activeId === 'codex' ? 'codex'
+    : activeId === 'main' ? 'claude' : bubble.agent ?? 'claude';
+  return { defaultId, activeId, setActiveId, agent };
+}
+
+function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: ReturnType<typeof useTerminalSelection> }) {
   const tr = useT();
   // iPad mini: las pestañas viajan en la fila de la barra de teclas en vez de
   // ocupar una fila propia arriba del terminal.
   const mini = useIsMiniTablet();
   const [extras, setExtras] = useState<ExtraTerm[]>(() => readExtraTerms(bubble.id));
-  const [activeId, setActiveId] = useState<string>(() => activeTermByBubble.get(bubble.id) ?? 'main');
+  const { defaultId, activeId, setActiveId } = selection;
 
   useEffect(() => { writeExtraTerms(bubble.id, extras); }, [bubble.id, extras]);
-  useEffect(() => { activeTermByBubble.set(bubble.id, activeId); }, [bubble.id, activeId]);
 
   // Migración: la clave persistida hacía que una burbuja donde habías usado
   // Codex reabriera en Codex tras reiniciar. Ya no se lee; la borramos.
@@ -997,11 +1007,11 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
     setMounted((prev) => (prev.has(activeId) ? prev : new Set(prev).add(activeId)));
   }, [activeId]);
 
-  // Si el active apunta a un extra que ya no existe, caer a main.
+  // Si la shell activa ya no existe, volver al agente de inicio.
   useEffect(() => {
     if (activeId === 'main' || activeId === 'codex') return;
-    if (!extras.some((x) => x.id === activeId)) setActiveId('main');
-  }, [activeId, extras]);
+    if (!extras.some((x) => x.id === activeId)) setActiveId(defaultId);
+  }, [activeId, extras, defaultId, setActiveId]);
 
   const addShell = useCallback(() => {
     const existingNums = extras
@@ -1012,7 +1022,7 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
     const label = `Shell ${n}`;
     setExtras((prev) => [...prev, { id, label }]);
     setActiveId(id);
-  }, [extras]);
+  }, [extras, setActiveId]);
 
   const closeShell = useCallback(async (id: string) => {
     // Best-effort kill en el backend. Si falla, igual quitamos la pestaña.
@@ -1022,8 +1032,8 @@ function TerminalTabs({ bubble }: { bubble: Bubble }) {
       body: JSON.stringify({ bubbleId: bubble.id, ptyId: id }),
     }).catch(() => { /* noop */ });
     setExtras((prev) => prev.filter((x) => x.id !== id));
-    setActiveId((prev) => (prev === id ? 'main' : prev));
-  }, [bubble.id]);
+    setActiveId((prev) => (prev === id ? defaultId : prev));
+  }, [bubble.id, defaultId, setActiveId]);
 
   // 'Claude' y 'Codex' son nombres de producto: no pasan por i18n.
   const tabs: Array<{ id: string; label: string; closable: boolean; agent: AgentCli }> = [
@@ -1518,13 +1528,18 @@ function CollapsibleSection({
 // `dense` (iPad mini): chips más bajos y sin textos largos, para que entren en
 // la fila del título. `'min'` (título + tabs + chips en una fila): solo PR y
 // contexto; rama y skills siguen a un toque en el panel lateral.
-function ContextChips({ bubble, filesCount, onExpand, dense = false }: { bubble: Bubble; filesCount: number; onExpand: () => void; dense?: boolean | 'min' }) {
+function ContextChips({ bubble, status, filesCount, onExpand, dense = false }: {
+  bubble: Bubble;
+  status: AgentStatus | null;
+  filesCount: number;
+  onExpand: () => void;
+  dense?: boolean | 'min';
+}) {
   const t = useTokens();
   const tr = useT();
   const ws = bubble.workspace || '';
   const { data: branches } = useBranches(ws, bubble.id);
   const { pr } = useCurrentPr(ws, bubble.id);
-  const status = useAgentStatus(bubble.id);
   const { skills } = useSkills(bubble.workspace);
   const tokens = status?.contextTokens ?? null;
   const limit = tokens != null && tokens > CONTEXT_STANDARD ? CONTEXT_LARGE : CONTEXT_STANDARD;
@@ -1580,9 +1595,10 @@ function ContextChips({ bubble, filesCount, onExpand, dense = false }: { bubble:
 }
 
 function AgentSidebar({
-  bubble, filesChanged, onGoTab, collapsed, setCollapsed,
+  bubble, agentStatus, filesChanged, onGoTab, collapsed, setCollapsed,
 }: {
   bubble: Bubble;
+  agentStatus: AgentStatus | null;
   filesChanged: FileChange[];
   onGoTab: (tab: Tab) => void;
   onRename: (title: string) => void;
@@ -1719,7 +1735,7 @@ function AgentSidebar({
             collapsed={sectionCollapse.isCollapsed('agent')}
             onToggle={() => sectionCollapse.toggle('agent')}
             accentDot={filesNovel}>
-            <AgentStateCard bubbleId={bubble.id} filesCount={filesChangedCount}
+            <AgentStateCard status={agentStatus} filesCount={filesChangedCount}
               onGoToTerminal={() => onGoTab('terminal')} onGoToGit={() => onGoTab('git')}/>
           </CollapsibleSection>
         );

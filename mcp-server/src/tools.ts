@@ -161,9 +161,11 @@ const createBubbleTool = defineTool(
     const sourceNote = wsResolution.source === 'cwd_match'
       ? ' (workspace autodetectado desde cwd)'
       : wsResolution.source === 'explicit' ? ' (workspace explícito)' : '';
-    const promptNote = args.initial_prompt
-      ? `\n\nPrompt inicial enviado al agente ${agent} de la bubble. Usá wait_for_bubble o get_bubble para ver cómo va.`
-      : '';
+    const promptNote = r.initialDelivery?.blockedReason
+      ? `\n\n${r.initialDelivery.blockedReason} Conservá esta bubble y verificá la terminal antes de reintentar.`
+      : !args.initial_prompt ? ''
+      : r.initialDelivery?.delivered ? '\n\nCodex registró el encargo inicial en el historial de la bubble.'
+      : `\n\nEncargo inicial para ${agent} sin confirmar. Revisá get_bubble antes de reenviar.`;
     return textResult(
       `Bubble "${args.title}" creada en Eco.\n` +
       `  id: ${r.bubbleId}\n` +
@@ -224,11 +226,11 @@ const listBubblesTool = defineTool(
 const getBubbleTool = defineTool(
   'get_bubble',
   'Estado exacto de una bubble: si el agente está trabajando, terminó su turno, espera un permiso o está offline; ' +
-  'último mensaje del agente (del transcript de Claude Code), terminales, dev servers, git (rama, cambios, PR) y la cola del terminal.',
+  'último mensaje del agente (del historial del agente), terminales, dev servers, git (rama, cambios, PR) y la cola del terminal.',
   z.object({
     bubble_id: BubbleId,
     output_lines: z.number().int().min(1).max(400).optional().describe('Líneas de la cola del terminal a incluir (default 40).'),
-    include_transcript: z.boolean().optional().describe('Leer el transcript de Claude Code para precisar el estado (default true).'),
+    include_transcript: z.boolean().optional().describe('Leer el historial del agente para precisar el estado (default true).'),
     include_git: z.boolean().optional().describe('Incluir rama, cambios, último commit y PR (default true).'),
     agent: AgentArg,
   }),
@@ -264,6 +266,9 @@ const sendToBubbleTool = defineTool(
   async (args) => {
     const agent = args.agent ?? detectHostAgent();
     const r = await sendToBubble(args.bubble_id, args.text, agent);
+    if (r.blockedReason) {
+      return textResult(`No se confirmó el envío a ${r.bubbleId}. ${r.blockedReason} Revisá get_bubble antes de repetir.`);
+    }
     const lines = [
       `Prompt enviado a la bubble ${r.bubbleId} (terminal "${r.ptyId}", agente ${agent}).`,
       r.spawned
@@ -274,9 +279,7 @@ const sendToBubbleTool = defineTool(
     ];
     if (r.delivered === false) {
       lines.push(
-        '  ATENCIÓN: el agente NO registró el prompt. Casi siempre es un diálogo de Claude Code que interceptó el texto ' +
-        '(nuevo MCP server del proyecto, confianza en la carpeta, etc.). Mirá el terminal, resolvelo con answer_bubble ' +
-        '(por ejemplo "enter" para aceptar o "esc" para cancelar) y volvé a enviar el prompt.',
+        '  No se pudo confirmar el mensaje. Revisá el diálogo y el historial antes de volver a enviar. No elijas una opción por defecto.',
         '',
         'Terminal:',
         r.terminal ?? '(sin output)',
@@ -284,11 +287,12 @@ const sendToBubbleTool = defineTool(
       return textResult(lines.join('\n'));
     }
     if (r.delivered === true) lines.push('  Entrega confirmada: el transcript del agente registró el prompt.');
+    if (r.delivered == null && agent === 'codex') lines.push('  Recepción sin confirmar. Revisá la sesión antes de repetir el mensaje.');
     if (!args.wait_s) {
       lines.push('  Para ver la respuesta: wait_for_bubble o get_bubble.');
       return textResult(lines.join('\n'));
     }
-    const w = await waitForBubble(args.bubble_id, { timeoutMs: args.wait_s * 1000, agent, requireActivity: true });
+    const w = await waitForBubble(args.bubble_id, { timeoutMs: args.wait_s * 1000, agent, requireActivity: r.delivered !== true });
     return textResult(`${lines.join('\n')}\n\n${formatWait(w)}`);
   },
 );
@@ -556,9 +560,9 @@ const getBubbleDiffTool = defineTool(
 
 const readConversationTool = defineTool(
   'read_bubble_conversation',
-  'Lee la conversación de la bubble (prompts del usuario y respuestas del agente) desde el transcript de Claude Code, ' +
+  'Lee la conversación de la bubble (prompts del usuario y respuestas del agente) desde el historial del agente, ' +
   'aunque el agente esté offline. Devuelve los últimos N turnos en orden cronológico; con include_tools agrega las tools usadas. ' +
-  'Para Codex no hay transcript: devuelve la cola del terminal.',
+  'Codex solo muestra mensajes y respuestas visibles. Sin PTY busca hasta 128 archivos en 7 días. Si falta historial se usa la terminal del agente.',
   z.object({
     bubble_id: BubbleId,
     last_turns: z.number().int().min(1).max(100).optional().describe('Cuántos turnos (prompt + respuesta) incluir, de los más recientes (default 10).'),

@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useTokens } from '@/design/theme';
 import { apiFetch } from '@/lib/api';
 import { on as ecoOn } from '@/lib/eco-bus';
+import type { Bubble } from '@/lib/types';
 import { useT } from '@/hooks/useI18n';
 
 // Tarjeta del panel lateral de una bubble: estado del agente, contexto usado
@@ -26,18 +27,17 @@ const POLL_MS = 15_000;
 // `pty_busy_change` llega antes de que el CLI termine de escribir el transcript.
 const SETTLE_MS = 700;
 
-// Estado real del agente: el backend cruza el PTY con el transcript de Claude
-// Code (el mismo cálculo que usa el MCP en `get_bubble`).
-export function useAgentStatus(bubbleId: string): AgentStatus | null {
-  const [status, setStatus] = useState<AgentStatus | null>(null);
+// Una consulta por detalle para el panel, los chips y la última respuesta.
+export function useAgentStatus(bubbleId: string, agent: NonNullable<Bubble['agent']>): AgentStatus | null {
+  const url = `/bubble/status?bubbleId=${encodeURIComponent(bubbleId)}&agent=${agent}&git=0&lines=1`;
+  const [result, setResult] = useState<{ url: string; status: AgentStatus } | null>(null);
   useEffect(() => {
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    setStatus(null);
     const load = async () => {
       if (document.hidden) return;
       try {
-        const r = await apiFetch(`/bubble/status?bubbleId=${encodeURIComponent(bubbleId)}&git=0&lines=1`);
+        const r = await apiFetch(url);
         if (!r.ok || cancelled) return;
         const d = await r.json() as {
           state: AgentState;
@@ -49,13 +49,14 @@ export function useAgentStatus(bubbleId: string): AgentStatus | null {
           } | null;
         };
         if (cancelled) return;
-        setStatus({
+        const status: AgentStatus = {
           state: d.state,
           pendingTools: d.transcript?.pendingToolNames ?? [],
           contextTokens: d.transcript?.contextTokens ?? null,
           lastText: d.transcript?.lastAssistantText?.trim() || null,
           lastAt: d.transcript?.lastAssistantAt ?? null,
-        });
+        };
+        setResult({ url, status });
       } catch (e) {
         console.warn('[sidebar] /bubble/status', e);
       }
@@ -64,8 +65,7 @@ export function useAgentStatus(bubbleId: string): AgentStatus | null {
     const poll = setInterval(() => { void load(); }, POLL_MS);
     const off = ecoOn('eco:pty_busy_change', (d) => {
       if (d.bubbleId !== bubbleId) return;
-      // Feedback inmediato de "trabajando"; el resto lo confirma el fetch.
-      if (d.busy) setStatus((prev) => (prev ? { ...prev, state: 'working' } : prev));
+      // El evento es de toda la burbuja. Solo el endpoint distingue qué PTY trabaja.
       if (timer) clearTimeout(timer);
       timer = setTimeout(() => { void load(); }, SETTLE_MS);
     });
@@ -78,19 +78,19 @@ export function useAgentStatus(bubbleId: string): AgentStatus | null {
       off();
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [bubbleId]);
-  return status;
+  }, [bubbleId, url]);
+  // Al cambiar de pestaña no mostrar ni reproducir la respuesta del otro agente.
+  return result?.url === url ? result.status : null;
 }
 
-export function AgentStateCard({ bubbleId, filesCount, onGoToTerminal, onGoToGit }: {
-  bubbleId: string;
+export function AgentStateCard({ status, filesCount, onGoToTerminal, onGoToGit }: {
+  status: AgentStatus | null;
   filesCount: number;
   onGoToTerminal: () => void;
   onGoToGit: () => void;
 }) {
   const t = useTokens();
   const tr = useT();
-  const status = useAgentStatus(bubbleId);
   const color = !status ? t.text3
     : status.state === 'working' ? t.accent
     : status.state === 'waiting_permission' ? t.warn

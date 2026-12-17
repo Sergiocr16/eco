@@ -7,14 +7,16 @@ import { existsSync } from 'node:fs';
 import { config, isAllowedWorkspace, hostAllowed } from './config.js';
 import { buildSafeEnv } from './security.js';
 import { broadcastServerMessage, registerSnapshotProvider, startHeartbeat, trackAlive, logUpgradeRejected } from './ws-server.js';
-import { ensureWorktree } from './worktree-manager.js';
+import { ensureWorktree, getWorktree } from './worktree-manager.js';
 import { githubEnvOverrides } from './github-runtime.js';
 import { verifyFirebaseIdToken } from './firebase-auth.js';
 import { setMachineUser } from './machine-user.js';
 import { openaiEnvOverrides } from './codex-auth.js';
 import { defaultShell } from './platform.js';
+import { resumableCodexId } from './codex-transcript.js';
 import { getClaudeTranscriptState } from './claude-transcript.js';
 import { stripAnsi } from './strip-ansi.js';
+import { CODEX_LAUNCH, CodexPrompt, type CodexState } from './codex-prompt.js';
 
 // uid resuelto en verifyClient (verificación async del ID token de Firebase).
 type ReqWithUid = IncomingMessage & { ecoUid?: string };
@@ -25,7 +27,7 @@ export type AgentCli = 'claude' | 'codex' | 'none';
 
 const LAUNCH_COMMAND: Record<AgentCli, string | null> = {
   claude: 'claude',
-  codex: 'codex',
+  codex: CODEX_LAUNCH,
   none: null,
 };
 
@@ -67,7 +69,10 @@ function scheduleAgentLaunch(session: PtySession): void {
   // `--continue` sale con error si el CLI no encuentra qué retomar (el transcript existe pero
   // no es retomable): el `||` arranca entonces una sesión nueva. PowerShell 5 no tiene `||`.
   const canChain = !/powershell|pwsh/i.test(defaultShell());
-  const command = canChain && shouldResumeClaude(session) ? `${base} --continue || ${base}` : base;
+  const id = session.agent === 'codex' ? resumableCodexId(session.bubbleId, session.cwd) : null;
+  session.codexResumed = !!id;
+  const command = id ? `${base} resume ${id}` + (canChain ? ` || ${base}` : '')
+    : canChain && shouldResumeClaude(session) ? `${base} --continue || ${base}` : base;
   setTimeout(() => {
     if (session.exited) return;
     try { session.pty.write(`${command}\r`); } catch { /* noop */ }
@@ -119,6 +124,8 @@ type PtySession = {
   // desde entonces — base de la detección de "CLI listo" tras un cold start.
   launchedAt: number | null;
   outputSinceLaunch: boolean;
+  codexPrompt?: CodexPrompt;
+  codexResumed?: boolean;
 };
 
 // Key compuesto: `${bubbleId}:${ptyId}` — permite varios terminales por burbuja
@@ -182,6 +189,7 @@ function startIdleScanner() {
 }
 
 function appendBuffer(s: PtySession, data: string) {
+  s.codexPrompt?.output(data);
   s.buffer = (s.buffer + data).slice(-RING_BUFFER_MAX);
 }
 
@@ -250,6 +258,7 @@ export function ensureBubblePty(
 
   const session: PtySession = {
     pty, bubbleId, ptyId, agent, ownerId, cwd, buffer: '', exited: false,
+    codexPrompt: agent === 'codex' ? new CodexPrompt(pty.cols, pty.rows) : undefined,
     activeWs: null, clients: new Set(),
     lastOutputAt: Date.now(), busy: false,
     startedAt: Date.now(), launchedAt: null, outputSinceLaunch: false,
@@ -270,6 +279,7 @@ export function ensureBubblePty(
   startIdleScanner();
   session.unsubExit = pty.onExit(({ exitCode, signal }) => {
     session.exited = true;
+    session.codexPrompt?.dispose();
     broadcastToClients({ type: 'exit', code: exitCode, signal });
     for (const c of session.clients) { try { c.close(1000, 'pty_exited'); } catch { /* noop */ } }
     sessions.delete(key);
@@ -312,6 +322,7 @@ export type InjectResult = {
   agentWasBusy: boolean;
   readyAfterMs: number;
   ready: boolean;
+  blockedReason?: string;
 };
 
 // Spawnea (o reusa) el PTY del agente pedido y le inyecta `text` como prompt.
@@ -331,6 +342,18 @@ export async function injectPromptToBubble(
   const wasExisting = !!before && !before.exited;
   const session = ensureBubblePty(bubbleId, workspace, ownerId, agent);
   const t0 = Date.now();
+  if (agent === 'codex' || session.agent === 'codex') {
+    const agentWasBusy = wasExisting && session.busy;
+    const target = getWorktree(bubbleId);
+    if (!target || resolve(session.cwd) !== resolve(target) || !existsSync(resolve(target, '.git'))) {
+      return { spawned: !wasExisting, ptyId: session.ptyId, agentWasBusy, readyAfterMs: 0,
+        ready: false, blockedReason: 'No se verificó el worktree de Codex. No se envió el mensaje.' };
+    }
+    const result = agent === 'codex' && session.codexPrompt && process.env.ECO_PTY_AUTOCLAUDE !== '0'
+      ? await session.codexPrompt.send(text, (data) => session.pty.write(data), READY_TIMEOUT_MS)
+      : { ready: false, blockedReason: 'La terminal no tiene el agente Codex habilitado.' };
+    return { spawned: !wasExisting, ptyId: session.ptyId, agentWasBusy, readyAfterMs: Date.now() - t0, ...result };
+  }
   let ready = true;
   if (wasExisting) await sleep(200);
   else ready = await waitForPtyReady(session);
@@ -348,6 +371,8 @@ export async function injectPromptToBubble(
 }
 
 export type PtySessionInfo = {
+  codexState?: CodexState;
+  codexResumed?: boolean;
   ptyId: string;
   agent: AgentCli;
   busy: boolean;
@@ -361,7 +386,7 @@ export function listPtySessions(bubbleId: string): PtySessionInfo[] {
   const out: PtySessionInfo[] = [];
   for (const s of sessions.values()) {
     if (s.bubbleId !== bubbleId || s.exited) continue;
-    out.push({ ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: now - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd });
+    out.push({ codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: now - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd });
   }
   return out.sort((a, b) => a.ptyId.localeCompare(b.ptyId));
 }
@@ -369,7 +394,7 @@ export function listPtySessions(bubbleId: string): PtySessionInfo[] {
 export function getPtySession(bubbleId: string, ptyId: string): PtySessionInfo | null {
   const s = sessions.get(sessionKey(bubbleId, ptyId));
   if (!s || s.exited) return null;
-  return { ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: Date.now() - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd };
+  return { codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: Date.now() - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd };
 }
 
 // Últimos `maxBytes` del ring buffer crudo (con ANSI) de un terminal.
@@ -382,6 +407,7 @@ export function getPtyTail(bubbleId: string, ptyId: string, maxBytes = 32 * 1024
 export function writeToPty(bubbleId: string, ptyId: string, data: string): boolean {
   const s = sessions.get(sessionKey(bubbleId, ptyId));
   if (!s || s.exited) return false;
+  s.codexPrompt?.otherInput(data);
   try { s.pty.write(data); } catch { return false; }
   return true;
 }
@@ -430,11 +456,12 @@ export async function waitForPtyIdle(
     if (!s || s.exited) return { idle: true, busy: false, sawOutput, waitedMs: Date.now() - t0, running: false };
     if (s.lastOutputAt >= t0) sawOutput = true;
     const quiet = Date.now() - s.lastOutputAt >= settle;
-    if (quiet && (!opts.requireActivity || sawOutput)) {
+    const working = s.codexPrompt?.state() === 'working';
+    if (quiet && !working && (!opts.requireActivity || sawOutput)) {
       return { idle: true, busy: s.busy, sawOutput, waitedMs: Date.now() - t0, running: true };
     }
     if (Date.now() - t0 >= opts.timeoutMs) {
-      return { idle: false, busy: s.busy, sawOutput, waitedMs: Date.now() - t0, running: true };
+      return { idle: false, busy: s.busy || working, sawOutput, waitedMs: Date.now() - t0, running: true };
     }
     await sleep(250);
   }
@@ -636,6 +663,7 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
       cwd,
       buffer: '',
       exited: false,
+      codexPrompt: agent === 'codex' ? new CodexPrompt(pty.cols, pty.rows) : undefined,
       activeWs: ws,
       clients: new Set([ws]),
       lastOutputAt: Date.now(),
@@ -668,6 +696,7 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
     startIdleScanner();
     session.unsubExit = pty.onExit(({ exitCode, signal }) => {
       session.exited = true;
+      session.codexPrompt?.dispose();
       broadcastToClients({ type: 'exit', code: exitCode, signal });
       for (const c of session.clients) {
         try { c.close(1000, 'pty_exited'); } catch { /* noop */ }
@@ -691,6 +720,7 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
   });
 
   function notifySize(session: PtySession, except: WebSocket) {
+    session.codexPrompt?.resize(session.pty.cols, session.pty.rows);
     const msg = { type: 'size', cols: session.pty.cols, rows: session.pty.rows };
     for (const c of session.clients) {
       if (c !== except) { try { sendJson(c, msg); } catch { /* noop */ } }
@@ -703,6 +733,7 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
       try { msg = JSON.parse(raw.toString()) as PtyInput; } catch { return; }
       if (!msg || typeof msg !== 'object') return;
       if (msg.type === 'input' && typeof msg.data === 'string') {
+        session.codexPrompt?.otherInput(msg.data);
         try { session.pty.write(msg.data); } catch { /* noop */ }
       } else if (msg.type === 'resize') {
         const c = clampInt(msg.cols, 24, 400, 100);
