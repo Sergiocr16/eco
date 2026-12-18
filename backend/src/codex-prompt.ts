@@ -29,7 +29,21 @@ function echoed(composer: string, expected: string): boolean {
   if (marker) return Number(marker[1]) === Array.from(expected).length;
   // La TUI ajusta a la columna y añade sangría a líneas de continuación.
   const rendered = (s: string) => s.trim().replace(/\s+/g, ' ');
-  return rendered(composer) === rendered(expected);
+  const wanted = rendered(expected);
+  if (rendered(composer) === wanted) return true;
+  // Codex también corta rutas tras "/" o "-" sin que haya un espacio
+  // en el original. Solo unir continuaciones con la sangría del compositor
+  // y comprobar cada fragmento contra el mensaje que se acaba de pegar.
+  const parts = composer.split(/(?<=[/-])\n  (?=\S)/);
+  if (parts.length === 1) return false;
+  let offset = 0;
+  for (const part of parts) {
+    const fragment = rendered(part);
+    if (wanted[offset] === ' ') offset++;
+    if (!wanted.startsWith(fragment, offset)) return false;
+    offset += fragment.length;
+  }
+  return offset === wanted.length;
 }
 
 // Un espejo por PTY, incluso si nació en la UI y el envío llegó más tarde
