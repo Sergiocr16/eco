@@ -104,6 +104,28 @@ describe('Codex 0.177.4 — envíos automáticos', { concurrency: true }, () => 
     assert.deepEqual(writes, [paste(body), '\r']);
   });
 
+  const pathStart = 'Leé ~/.codex/sessions/2026/12/17/rollout-2026-12-17T18-06-';
+  const pathEnd = '09-12345678-1234-1234-1234-123456789012.jsonl';
+  for (const [label, screen, accepted] of [
+    ['corte visual en un guion de la ruta', pathStart + '\r\n  ' + pathEnd, true],
+    ['corte tras una barra y un guion', pathStart.replace('/rollout', '/\r\n  rollout') + '\r\n  ' + pathEnd, true],
+    ['espacio dentro del nombre en la misma fila', pathStart + ' ' + pathEnd, false],
+    ['nombre distinto en la continuación', pathStart + '\r\n  ' + pathEnd.replace('09-', '08-'), false],
+    ['segunda línea sin sangría', pathStart + '\r\n' + pathEnd, false],
+  ]) {
+    test('ruta en el compositor con ' + label, async t => {
+      const term = pty(t, frame('Ask a follow-up question'));
+      const writes = [];
+      const body = pathStart + pathEnd;
+      const result = await term.send(body, data => {
+        writes.push(data);
+        if (data === paste(body)) term.output(frame(screen));
+      }, 1200);
+      assert.equal(result.ready, accepted);
+      assert.deepEqual(writes, accepted ? [paste(body), '\r'] : [paste(body)]);
+    });
+  }
+
   test('el prompt posterior a un turno y el pegado largo siguen funcionando', async t => {
     const body = 'tarea\n'.repeat(500);
     const term = pty(t, frame('Ask a follow-up question', 'GPT-5.2-Codex high · worktree · ? for shortcuts'));
