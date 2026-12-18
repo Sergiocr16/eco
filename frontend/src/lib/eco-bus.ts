@@ -1,3 +1,5 @@
+import type { PtyActivityEvent } from '../hooks/usePtyBusyNotifier';
+
 // Bus simple para eventos transversales de UI disparados por comandos de voz.
 // Evita acoplar parser <→ AgentDetail/Settings; los paneles solo escuchan.
 
@@ -54,11 +56,8 @@ export type EcoBusEvents = {
   // — emitido por componentes que mutan git por fuera de BranchPicker
   // (ej. checkout de PR).
   'eco:git_refresh': { bubbleId: string };
-  // Cambio en el estado "Claude está procesando" del PTY de la burbuja.
-  // El backend lo detecta por inactividad del output (1.5 s sin escribir
-  // = idle). Se usa para mostrar indicadores visuales y opcionalmente
-  // notificar al sistema cuando termina.
-  'eco:pty_busy_change': { bubbleId: string; busy: boolean };
+  // Incluye los agentes activos de la burbuja, aunque se vea otra terminal.
+  'eco:pty_busy_change': PtyActivityEvent;
   // Abre el detalle de un PR específico en la sub-pestaña PRs del tab Git.
   // El emisor (ej. GitMiniDock al detectar que la rama actual tiene PR) lo
   // dispara antes/después de un switch_tab → git + switch_git_subtab → prs.

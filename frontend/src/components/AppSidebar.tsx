@@ -468,7 +468,8 @@ function AgentRow({ bubble, active, busy, renaming, menuOpen, onOpen, onMenu, on
     <div {...drag} className={cx('eco-agent-row', (active || menuOpen) && 'is-on', dropMark && `is-drop-${dropMark}`)} title={bubble.title}>
       <button type="button" className="eco-agent-row__main" onClick={onOpen} aria-current={active ? 'page' : undefined}>
         <span className="eco-truncate eco-grow">{bubble.title}</span>
-        {busy && <span className="eco-spinner" style={{ width: 10, height: 10 }}/>}
+        {busy && <span className="eco-spinner" role="img" aria-label={tr('detail.agent.state.working')}
+          title={tr('detail.agent.state.working')} style={{ width: 10, height: 10 }}/>}
         {cats.length === 0 ? (
           !busy && <span className="eco-dot eco-dot--lg"/>
         ) : (
@@ -572,7 +573,8 @@ function MiniSidebar({
                     onClick={() => { onOpenAgent(b.id); closeSearch(); }}>
                     <span className="eco-minisearch__code">{agentCode(b.title).code}</span>
                     <span className="eco-truncate eco-grow">{b.title}</span>
-                    {busyIds.has(b.id) && <span className="eco-spinner" style={{ width: 10, height: 10 }}/>}
+                    {busyIds.has(b.id) && <span className="eco-spinner" role="img" aria-label={tr('detail.agent.state.working')}
+                      title={tr('detail.agent.state.working')} style={{ width: 10, height: 10 }}/>}
                     <AgentCategoryMark bubble={b}/>
                   </button>
                 ))}

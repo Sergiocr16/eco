@@ -36,10 +36,13 @@ Eco, así que requieren la app abierta.
 - **`read_bubble_conversation`** `{ bubble_id, last_turns?, include_tools?, max_chars?, agent? }` —
   Últimos N turnos, incluso cuando el agente está desconectado. Claude Code
   admite `include_tools`. Para Codex se leen el mensaje y la respuesta final
-  de la sesión interactiva del worktree. Sin terminal activa, la búsqueda se
-  limita a 128 archivos en siete días. Si falta el historial se muestra la
-  salida de la terminal del agente, si sigue abierta. Al reabrir Codex se
-  intenta retomar la última sesión terminada del mismo worktree.
+  de la sesión interactiva del worktree. Eco consulta hasta 128 archivos
+  recientes y conserva en `~/.eco/codex-resume/` el ID y la ruta relativa
+  del último chat de cada burbuja para recuperarlo incluso después de siete días.
+  Al abrir Codex, Eco comprueba el worktree y ejecuta `codex resume <UUID>`
+  si el último turno terminó o se interrumpió. Abrir una terminal vacía no
+  reemplaza el chat. Reanudar el historial no vuelve a enviar el pedido.
+  La última pestaña de agente seleccionada se recuerda por burbuja y dispositivo.
 - **`wait_for_bubble`** `{ bubble_id, timeout_s?=55, agent? }` — Espera a que
   el agente deje de trabajar (o hasta `timeout_s`, máx 600) y devuelve su
   estado y último mensaje. Si se vence, volvé a llamarla.

@@ -35,10 +35,9 @@ export type ClientAction =
 export type ServerMessage =
   | { type: 'client_action'; action: ClientAction }
   | { type: 'pty_status'; bubbleId: string; running: boolean; active?: boolean }
-  // Notifica si el PTY está produciendo output o ya se quedó quieto (1.5 s sin
-  // output → idle). Es POR BURBUJA, no por terminal: cualquier sesión (Claude,
-  // Codex o un shell plano) la marca ocupada.
-  | { type: 'pty_busy_change'; bubbleId: string; busy: boolean }
+  // Estado agregado de todos los PTY vivos. El shell cuenta para busy.
+  // busyAgents identifica únicamente los agentes trabajando en esta burbuja.
+  | { type: 'pty_busy_change'; bubbleId: string; busy: boolean; busyAgents: ('codex' | 'claude')[] }
   | { type: 'dev_status'; bubbleId: string; role?: 'main' | 'frontend' | 'backend'; status: 'idle' | 'starting' | 'running' | 'stopped' | 'error'; port: number; url: string; command: string; exitCode: number | null; skill?: string }
   | { type: 'dev_log'; bubbleId: string; role: 'main' | 'frontend' | 'backend'; chunk: string }
   // Sync cross-device del estado del usuario (bubbles, categorías, notas, etc.).

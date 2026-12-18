@@ -126,9 +126,10 @@ export function Dashboard(props: Props) {
   // activos" mientras la card mostraba 1.
   const activeIds = useActiveBubbleIds(bubbles);
   const active = bubbles.filter((b) => activeIds.has(b.id));
-  const running = active.filter((b) => b.status === 'running' || b.status === 'thinking' || b.status === 'executing');
-  const waiting = active.filter((b) => b.status === 'waiting' as string);
-  const errors = bubbles.filter((b) => b.status === 'error' as string);
+  const busyIds = useBusyBubbleIds();
+  const running = active.filter((b) => busyIds.has(b.id) || b.status === 'running' || b.status === 'thinking' || b.status === 'executing');
+  const waiting = active.filter((b) => !busyIds.has(b.id) && b.status === 'waiting' as string);
+  const errors = bubbles.filter((b) => !busyIds.has(b.id) && b.status === 'error' as string);
 
   const mainScrollRef = useRef<HTMLDivElement | null>(null);
   useEffect(() => ecoOn('eco:scroll', ({ dir }) => {
@@ -335,9 +336,10 @@ function LiveAgentsCard({ bubbles }: { bubbles: Bubble[] }) {
   // bubble.status solo NO alcanza — está en 'idle' aunque haya server up.
   const activeIds = useActiveBubbleIds(bubbles);
   const active = activeIds.size;
-  const running = bubbles.filter((b) => b.status === 'running' || b.status === 'thinking' || b.status === 'executing').length;
-  const waiting = bubbles.filter((b) => b.status === 'waiting').length;
-  const errors = bubbles.filter((b) => b.status === 'error').length;
+  const busyIds = useBusyBubbleIds();
+  const running = bubbles.filter((b) => busyIds.has(b.id) || b.status === 'running' || b.status === 'thinking' || b.status === 'executing').length;
+  const waiting = bubbles.filter((b) => !busyIds.has(b.id) && b.status === 'waiting').length;
+  const errors = bubbles.filter((b) => !busyIds.has(b.id) && b.status === 'error').length;
   const idle = bubbles.length - active - errors;
   const total = bubbles.length;
   const pct = (n: number) => total === 0 ? 0 : (n / total) * 100;
@@ -689,7 +691,7 @@ function AgentBubble({
           <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 4, flexWrap: 'wrap' }}>
             <StatusDot color={busy ? t.ok : sColor} pulse={busy || state === 'running' || state === 'thinking' || state === 'executing'} size={6}/>
             <span style={{ fontSize: 12, color: busy || state !== 'idle' ? t.text1 : t.text2 }}>
-              {busy ? tr('state.executing') : (STATE_LABELS_I18N[state] || tr('state.idle'))}
+              {busy ? tr('detail.agent.state.working') : (STATE_LABELS_I18N[state] || tr('state.idle'))}
             </span>
             <span style={{ color: t.text3 }}>·</span>
             <span style={{ fontSize: 12, color: t.text2 }}>{tStr}</span>

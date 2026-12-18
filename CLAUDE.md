@@ -487,8 +487,7 @@ eco.detail.splitdir                      ← 'row' | 'column', split orientation
 eco.git.subtab.<bubbleId>                ← Git sub-tab (changes|history|prs); legacy 'branches' auto-migrates to 'changes'.
 eco.git.splitter.{changes,history}.<bubbleId>  ← left column width
 eco.terminals.<bubbleId>                 ← extra terminals (no Claude) [{id,label}]
-# eco.terminals.active.<bubbleId> se removió: la terminal activa vive solo en memoria
-#   (AgentDetail.tsx:activeTermByBubble). Abrir una burbuja siempre cae en Claude ('main').
+eco.terminals.active.<bubbleId>          ← last explicit agent selection on this device ('main' or 'codex'). On open, a working Codex takes precedence, then a working Claude. Automatic focus does not overwrite this key. Extra shells are remembered in memory only.
 eco.settings.agent_provider              ← 'claude' | 'codex' — proveedor activo en Settings → Agentes & API
 eco.browser.url.<bubbleId>               ← BrowserPanel URL
 eco.browser.zoom                         ← embedded browser zoom (0.25..3), GLOBAL: the last one set applies to every browser opened afterwards (lib/browser-zoom.ts). The old per-bubble eco.browser.zoom.<bubbleId> is no longer read; removeBubble still clears it.
@@ -585,7 +584,7 @@ Auth via subprotocol: **`eco.idtoken.<jwt>`** (Firebase ID token). `verifyClient
 **Server → client**:
 - `{type:'client_action', action}` — `open_bubble` | `archive_bubble` | `delete_bubble` | `rename_bubble` | `focus_bubble` | `set_bubble_categories`. Único productor: los endpoints del MCP server (`/bubble/create`, `/bubble/request-close`, `/bubble/rename`, `/bubble/focus`, `/bubble/categories`). Se emiten **solo a las conexiones del dueño** (`broadcastClientActionToUser`); el frontend las aplica con sus hooks (`App.tsx:onClientAction`) y el backend confirma esperando el siguiente `/bubbles/sync` (`waitForBubble`, cap 10 s).
 - `{type:'pty_status', bubbleId, running}` — PTY open/closed
-- `{type:'pty_busy_change', bubbleId, busy}` — inactividad del output del PTY. **Es por-burbuja, no por-terminal**: cualquier sesión (Claude, Codex o un shell plano) marca la burbuja como ocupada, así que la notificación de "terminó" no significa estrictamente "Claude terminó".
+- `{type:'pty_busy_change', bubbleId, busy, busyAgents}` — complete, per-bubble activity on transitions and reconnect. `busy` includes shells. `busyAgents` lists working agents in Codex/Claude order. Codex follows its terminal turn, including silent tool calls. One terminal going idle or exiting cannot hide another. The sidebar, detail, dashboard and graph consume the same store in `usePtyBusyNotifier.ts`.
 - `{type:'dev_status', bubbleId, role, status, port, url, command, exitCode, skill?}` — dev server state change
 - `{type:'dev_log', bubbleId, role, chunk}` — dev server stdout/stderr batched every 80 ms
 - **legacy** `{type:'doc_updated', key, value, updatedAt}` / `{type:'doc_deleted', key}` — push del doc-store local a otros dispositivos (`broadcastToUser`). Reemplazado por la sincronización directa de Firestore; solo sobrevive para la migración one-time.
@@ -1188,7 +1187,7 @@ If any fails, the PR is not ready.
 2. `cd backend && npx tsc --noEmit` → 0 errors
 3. `npm run check:i18n` → 0 hits
 4. `npm run web` boots; frontend loads; login works
-5b. Terminales de agente: abrir el tab Terminal → arranca directo en la barra Claude | Codex | (+ Nueva), sin sub-tabs. **Solo** spawnea el PTY `main` (`ps aux | grep "[c]odex"` → vacío; el montaje es perezoso). Click en la tab **Codex** → si `codex` no está instalado, aviso de instalación **sin** PTY; si lo está, arranca `codex` dentro del worktree. `+ Nueva` sigue dando un shell pelado. En el tab Claude, `/resume` lista sesiones (denylist `CLAUDE_CODE_*` intacto).
+5b. Terminales de agente. Abrir una burbuja nueva de Codex y comprobar que la pestaña seleccionada corresponde a ese agente. Elegir otra pestaña de agente y reiniciar Eco. Al abrir la misma burbuja se recupera la selección local. Una shell de `+ Nueva` no cambia la preferencia. En Codex, comprobar que se recupera el último chat del worktree incluso tras interrumpir el primer turno, sin enviar el mensaje de nuevo. Si falta el CLI se muestra el aviso de instalación. En Claude se conserva `/resume`.
 6. ServerPanel single: `echo hola` → starts → idle (echo exits) → no crash
 7. ServerPanel dual: toggle on, valid commands → backend boots first, frontend follows with correct `API_PORT`
 8. Browser panel: navigate to `localhost:7100/health` → JSON → switch tab → return → no reload
