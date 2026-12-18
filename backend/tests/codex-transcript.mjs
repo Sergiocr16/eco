@@ -268,3 +268,47 @@ test('no recupera un chat de otra burbuja mediante una referencia vieja', () => 
   fs.copyFileSync(join(dir, 'b_own.json'), join(dir, 'b_foreign.json'));
   assert.equal(resumableCodexId('b_foreign', other), null);
 });
+
+test('una respuesta de más de 4 MiB conserva el pedido al reabrir Codex', () => {
+  const cwd = bubble('long_turn');
+  const big = line('response_item', { type: 'function_call_output', output: 'x'.repeat(5 * 1024 * 1024) });
+  const file = session(cwd, started() + prompt('Revisá los vehículos') + big + complete('Listo'), { id: firstId });
+  assert.equal(resumableCodexId('b_long_turn', cwd), firstId);
+  assert.equal(state(cwd).lastUserAt, iso(1));
+  const last = conversation(cwd, { ...opts, lastTurns: 1 });
+  assert.equal(last.turns[0].userText, 'Revisá los vehículos');
+  assert.deepEqual(last.turns[0].assistantTexts, ['Listo']);
+  fs.appendFileSync(file.path, started('t2') + prompt('Un turno abierto') + big);
+  assert.equal(resumableCodexId('b_long_turn', cwd), null);
+  fs.appendFileSync(file.path, event({ type: 'turn_aborted', turn_id: 't2' }, 8));
+  assert.equal(resumableCodexId('b_long_turn', cwd), firstId);
+});
+
+test('el historial extenso no admite un mensaje de otro hilo, otro worktree o un turno sin usuario', () => {
+  const big = line('response_item', { type: 'function_call_output', output: 'y'.repeat(5 * 1024 * 1024) });
+  for (const [name, text] of [
+    ['missing', ''],
+    ['wrong_thread', prompt('ignorar', 1, {thread_id: secondId})],
+    ['changed_cwd', line('turn_context', {cwd: root}) + prompt('ignorar')],
+    ['foreign_start', line('turn_context', {cwd: root}) +
+      event({type: 'task_started', thread_id: secondId}) + prompt('ignorar')],
+    ['oversized_context', line('turn_context', {cwd: root, extra: 'z'.repeat(1100000)}) + prompt('ignorar')],
+  ]) {
+    const cwd = bubble(name);
+    session(cwd, started() + text + big + complete('OK'), { id: firstId });
+    assert.equal(resumableCodexId('b_' + name, cwd), null);
+  }
+});
+
+test('el pedido puede cruzar el límite de la cola en medio de un carácter UTF-8', () => {
+  const cwd = bubble('boundary');
+  const text = 'Crucé el límite del vehículo';
+  const msg = prompt(text);
+  const final = complete('Terminé');
+  const gap = line('response_item', { type: 'function_call_output', output: '' });
+  const cut = Buffer.byteLength(msg.slice(0, msg.indexOf('é'))) + 1;
+  const needed = 4 * 1024 * 1024 - Buffer.byteLength(msg + gap + final) + cut;
+  session(cwd, started() + msg + line('response_item', { type: 'function_call_output', output: 'x'.repeat(needed) }) + final, { id: secondId });
+  assert.equal(resumableCodexId('b_boundary', cwd), secondId);
+  assert.equal(conversation(cwd, opts).turns[0].userText, text);
+});
