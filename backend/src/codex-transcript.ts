@@ -246,6 +246,55 @@ function textBlocks(content: unknown, type: string): string {
   return content.filter(b => b?.type === type && typeof b.text === 'string').map(b => b.text).join('\n').trim();
 }
 
+// Un solo turno puede superar la cola de 4 MiB por capturas y salidas de
+// herramientas. Buscar hacia atrás el inicio del turno, sin retener esas
+// salidas ni ampliar la lectura habitual. Se conservan los límites de hilo
+// y directorio de parse(). Los límites son de bytes, también para UTF-8.
+function longTurnPrefix(fd: number, end: number, sessionId: string): string {
+  const floor = Math.max(0, end - 32 * 1024 * 1024);
+  const block = Buffer.alloc(256 * 1024);
+  const events: string[] = [];
+  let remaining = 1024 * 1024;
+  let rowEnd = end;
+  while (end > floor) {
+    const length = Math.min(block.length, end - floor);
+    end -= length;
+    if (readSync(fd, block, 0, length, end) !== length) return '';
+    let lf = length;
+    while (lf > 0) {
+      lf = block.lastIndexOf(10, lf - 1);
+      if (lf < 0) break;
+      const start = end + lf + 1;
+      const bytes = rowEnd - start;
+      rowEnd = start - 1;
+      if (!bytes) continue;
+      if (bytes > 1024 * 1024) {
+        // Solo descartar registros grandes que no pueden cambiar el hilo,
+        // el directorio ni el turno. Si no se reconoce la cabecera, parar.
+        const head = chunk(fd, start, 512);
+        if (!/^\{\s*(?:"timestamp"\s*:\s*"[^"]*"\s*,\s*)?"type"\s*:\s*"(?:response_item|compacted)"\s*,/.test(head)) return '';
+        continue;
+      }
+      // Reconstruir solo las líneas que cruzaron el límite de un bloque.
+      const row = lf + 1 + bytes <= length
+        ? block.toString('utf8', lf + 1, lf + 1 + bytes) : chunk(fd, start, bytes);
+      if (!/task_started|turn_context|UserMessage|task_complete|turn_aborted/.test(row)) continue;
+      let entry;
+      try { entry = JSON.parse(row); } catch { continue; }
+      const p = entry?.payload;
+      if (!p || (p.thread_id && p.thread_id !== sessionId)) continue;
+      if (entry.type !== 'turn_context' && !(entry.type === 'event_msg' &&
+          (p.type === 'task_started' || p.type === 'task_complete' || p.type === 'turn_aborted' ||
+           (p.type === 'item_completed' && p.item?.type === 'UserMessage')))) continue;
+      remaining -= bytes;
+      if (remaining < 0) return '';
+      events.push(row);
+      if (entry.type === 'event_msg' && p.type === 'task_started') return events.reverse().join('\n');
+    }
+  }
+  return '';
+}
+
 function readSession(found: Session, lastTurns: number): Snapshot | null {
   const cwd = found.cwd;
   try {
@@ -262,6 +311,11 @@ function readSession(found: Session, lastTurns: number): Snapshot | null {
           tail = newline < 0 ? '' : tail.slice(newline + 1);
         }
         result = parse(tail, meta, mtimeMs, start > 0);
+        if (result && start && bytes === TAIL_BYTES.at(-1) && !result.state.lastUserAt) {
+          // Incluir la fila que cruza el inicio de la cola.
+          const prefix = longTurnPrefix(fd, size - Buffer.byteLength(tail), meta.sessionId);
+          if (prefix) result = parse(prefix + '\n' + tail, meta, mtimeMs, true);
+        }
         if (!result || !start || result.turns.filter(t => t.userAt).length >= lastTurns) break;
       }
       return result;
