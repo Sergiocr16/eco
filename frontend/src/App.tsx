@@ -18,7 +18,7 @@ import { FileExplorer } from './screens/FileExplorer';
 import { ArchivedScreen } from './screens/ArchivedScreen';
 import { useBubbles } from './hooks/useBubbles';
 import { useDashboardFocus } from './hooks/useDashboardFocus';
-import { usePtyBusyTracker } from './hooks/usePtyBusyNotifier';
+import { getPtyActivity, useBusyBubbleIds } from './hooks/usePtyBusyNotifier';
 import { useEcoSocket } from './hooks/useEcoSocket';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { emit as ecoEmit, on as ecoOn } from './lib/eco-bus';
@@ -204,6 +204,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   useWatchSpeech();
 
   const [screen, setScreen] = useState<Screen>('dashboard');
+  const [openRevision, setOpenRevision] = useState(0);
   const [detailBubbleId, setDetailBubbleId] = useState<string | null>(null);
   // IDs de bubbles "visitadas" — mantenemos un AgentDetail montado por cada
   // una para que al volver entre ellas el webview, PTY, chat, etc. NO se
@@ -247,9 +248,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   useLayoutEffect(() => {
     if (dataReady) hideSplash(); else showSplash();
   }, [dataReady]);
-  // Mantiene un store global del estado busy/idle del PTY de cada bubble
-  // (para los indicadores visuales de la UI).
-  usePtyBusyTracker();
+  const busyIds = useBusyBubbleIds();
 
   // Hidratación cross-device de prefs personales (categorías + tema/idioma) al
   // loguear. Las bubbles las hidrata useBubbles; notas/review por-bubble se
@@ -461,6 +460,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
       void window.electronAPI?.openBubbleWindow?.(id);
       return;
     }
+    setOpenRevision(n => n + 1);
     setDetailBubbleId(id);
     // Mantenemos esta bubble en el set de "visitadas" para que su
     // AgentDetail viva más allá del bubble switch.
@@ -523,10 +523,8 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   function bubbleIsBusy(id: string): boolean {
     const b = bubbles.bubbles.find((x) => x.id === id);
     if (!b) return false;
-    // "Activo" = Claude está procesando algo. Tener un PTY abierto NO basta —
-    // un shell idle no es trabajo activo. El server corriendo lo trackeamos
-    // por separado en otros lugares (Dashboard).
-    return b.status === 'thinking' || b.status === 'executing' || b.status === 'running' || b.status === 'pending';
+    // Un PTY abierto puede estar en reposo. Consultar el estado actual al archivar.
+    return getPtyActivity(id).busy || b.status === 'thinking' || b.status === 'executing' || b.status === 'running' || b.status === 'pending';
   }
 
   function requestCloseBubble(id: string, opts?: { afterClose?: () => void }) {
@@ -675,7 +673,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
   }
 
   const activeCount = bubbles.bubbles.filter((b) =>
-    ['running', 'thinking', 'executing', 'waiting'].includes(b.status as string),
+    busyIds.has(b.id) || ['running', 'thinking', 'executing', 'waiting'].includes(b.status as string),
   ).length;
 
   // Inset superior para reservar el área de los traffic lights de macOS
@@ -884,6 +882,7 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
                       <AgentDetail
                         bubble={b}
                         visible={isActive}
+                        openRevision={isActive ? openRevision : 0}
                         workspaces={workspacesHook.list.workspaces}
                         onBack={handleBackFromDetail}
                         onRename={(title) => bubbles.renameBubble(b.id, title)}
@@ -1045,6 +1044,7 @@ function ConfirmCloseBubble({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const tr = useT();
   // Doble confirmación: el primer click pide la confirmación EXTRA — el user
   // tiene que volver a clickear para perder de verdad. Reset cuando el
   // bubble/reason cambia.
@@ -1061,7 +1061,8 @@ function ConfirmCloseBubble({
     return () => window.removeEventListener('keydown', onKey);
   }, [bubble, onCancel]);
   if (!bubble) return null;
-  const busyLabel = bubble.status === 'thinking' ? 'pensando'
+  const busyLabel = getPtyActivity(bubble.id).busy ? tr('detail.agent.state.working').toLowerCase()
+    : bubble.status === 'thinking' ? 'pensando'
     : bubble.status === 'executing' ? 'ejecutando'
     : bubble.status === 'running' ? 'corriendo'
     : 'con shell abierta';

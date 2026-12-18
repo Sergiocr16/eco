@@ -215,3 +215,56 @@ test('resume exige la misma bubble, UUID válido y un turno terminado', async ()
   session(invalid, content + complete('OK'), { id: id + ' && echo other' });
   assert.equal(resumableCodexId('b_invalid_id', invalid), null);
 });
+
+const { resumableCodexId, rememberCodexSession } = await import('../src/codex-transcript.ts');
+const firstId = '019a0000-1234-7abc-8abc-000000000021';
+const secondId = '019a0000-1234-7abc-8abc-000000000022';
+
+test('reinicio tras interrumpir el primer turno, sin respuesta final ni reenvío', () => {
+  const cwd = bubble('interrupted');
+  session(cwd, started() + prompt('Pausar') + event({ type: 'turn_aborted', turn_id: 't1' }, 2), { id: firstId });
+  assert.equal(resumableCodexId('b_interrupted', cwd), firstId);
+  assert.equal(state(cwd).lastAssistantAt, null);
+  assert.equal(conversation(cwd, opts).turns.length, 1);
+  assert.deepEqual(conversation(cwd, opts).turns[0].assistantTexts, []);
+});
+
+test('elige por última actividad, omite terminales vacías y sesiones de exec', () => {
+  const cwd = bubble('activity');
+  const older = session(cwd, prompt('uno') + complete('a'), { id: firstId, timestamp: iso(-60000) });
+  session(cwd, prompt('dos') + complete('b'), { id: secondId });
+  fs.appendFileSync(older.path, started('t2') + prompt('retomado') + complete('c'));
+  const recent = new Date(Date.now() + 1000);
+  fs.utimesSync(older.path, recent, recent);
+  const empty = session(cwd, '', { timestamp: iso(2000) });
+  fs.utimesSync(empty.path, new Date(+recent+1000), new Date(+recent+1000));
+  session(cwd, prompt('lote') + complete('d'), { originator: 'codex_exec', source: 'exec', timestamp: iso(3000) });
+  assert.equal(resumableCodexId('b_activity', cwd), firstId);
+  assert.equal(conversation(cwd, opts).turns.at(-1).userText, 'retomado');
+});
+
+test('el último chat del PTY sobrevive al límite de siete días y se revalida', () => {
+  const cwd = bubble('archive');
+  const start = now - 14 * 24 * 60 * 60 * 1000;
+  const file = session(cwd, prompt('secreto') + complete('sí'), { id: firstId, timestamp: new Date(start).toISOString() });
+  assert.equal(resumableCodexId('b_archive', cwd), null);
+  rememberCodexSession(cwd, start);
+  assert.equal(resumableCodexId('b_archive', cwd), firstId);
+  const ref = join(home, '.eco', 'codex-resume', 'b_archive.json');
+  assert.doesNotMatch(fs.readFileSync(ref, 'utf8'), /secreto|sí/);
+  assert.equal(state(cwd, now), null);
+  fs.writeFileSync(file.path, fs.readFileSync(file.path, 'utf8').replace(firstId, secondId));
+  assert.equal(resumableCodexId('b_archive', cwd), null);
+  fs.writeFileSync(ref, JSON.stringify({ id: secondId, file: '../rollout-other.jsonl' }));
+  assert.equal(resumableCodexId('b_archive', cwd), null);
+});
+
+test('no recupera un chat de otra burbuja mediante una referencia vieja', () => {
+  const cwd = bubble('own');
+  const other = bubble('foreign');
+  session(cwd, prompt('propio') + complete('sí'), { id: firstId });
+  rememberCodexSession(cwd);
+  const dir = join(home, '.eco', 'codex-resume');
+  fs.copyFileSync(join(dir, 'b_own.json'), join(dir, 'b_foreign.json'));
+  assert.equal(resumableCodexId('b_foreign', other), null);
+});

@@ -1,56 +1,60 @@
-// Trackea el estado "Claude está procesando" de cada PTY (uno por burbuja).
-// El estado se expone via `useBubbleBusy(bubbleId)` / `useBusyBubbleIds()` para
-// los indicadores visuales de la UI. (Las notificaciones del sistema al
-// terminar se removieron.)
+import { useSyncExternalStore } from 'react';
+import type { Bubble } from '../lib/types';
 
-import { useEffect, useState } from 'react';
-import { on as ecoOn } from '@/lib/eco-bus';
+export type BusyAgent = NonNullable<Bubble['agent']>;
+export type PtyActivity = { busy: boolean; busyAgents: readonly BusyAgent[] };
+export type PtyActivityEvent = { bubbleId: string; busy: boolean; busyAgents?: BusyAgent[] };
 
-const busyByBubble = new Map<string, boolean>();
+const idle: PtyActivity = { busy: false, busyAgents: [] };
+const byBubble = new Map<string, PtyActivity>();
+let busyIds = new Set<string>();
 const subs = new Set<() => void>();
+
+function subscribe(fn: () => void) {
+  subs.add(fn);
+  return () => { subs.delete(fn); };
+}
+
 function notify() {
-  for (const fn of subs) { try { fn(); } catch { /* noop */ } }
+  // Si solo cambió el agente, el menú y el grafo conservan su animación.
+  if (busyIds.size !== byBubble.size) busyIds = new Set(byBubble.keys());
+  subs.forEach(fn => fn());
 }
 
-/**
- * Monta el listener global que actualiza el store de busy por burbuja.
- * Llamar una sola vez en `App.tsx`.
- */
-export function usePtyBusyTracker() {
-  useEffect(() => {
-    return ecoOn('eco:pty_busy_change', (e) => {
-      busyByBubble.set(e.bubbleId, e.busy);
-      notify();
-    });
-  }, []);
+// El snapshot inicial de /ws sustituye al anterior. Una terminal que salió
+// mientras el cliente estaba desconectado ya no aparecerá en él.
+export function resetPtyActivity() {
+  if (!byBubble.size) return;
+  byBubble.clear();
+  notify();
 }
 
-/**
- * Estado "Claude procesando" del PTY de UNA burbuja. Re-renderiza cuando
- * cambia.
- */
-export function useBubbleBusy(bubbleId: string): boolean {
-  const [busy, setBusy] = useState<boolean>(busyByBubble.get(bubbleId) ?? false);
-  useEffect(() => {
-    const fn = () => setBusy(busyByBubble.get(bubbleId) ?? false);
-    subs.add(fn);
-    return () => { subs.delete(fn); };
-  }, [bubbleId]);
-  return busy;
+export function getPtyActivity(id: string): PtyActivity {
+  return byBubble.get(id) ?? idle;
 }
 
-/**
- * IDs de burbujas cuyo PTY está procesando ahora — útil para counts
- * agregados en el Dashboard.
- */
+// Cada mensaje contiene el estado completo de UNA burbuja. También funciona
+// con servidores anteriores, que solo enviaban el indicador agregado.
+export function updatePtyActivity({ bubbleId, busy, busyAgents = [] }: PtyActivityEvent) {
+  const prev = getPtyActivity(bubbleId);
+  if (!busy) {
+    if (!byBubble.delete(bubbleId)) return;
+  } else {
+    if (prev.busy && prev.busyAgents.length === busyAgents.length &&
+        prev.busyAgents.every((a, i) => a === busyAgents[i])) return;
+    byBubble.set(bubbleId, { busy, busyAgents });
+  }
+  notify();
+}
+
+export function useBubbleActivity(id: string): PtyActivity {
+  return useSyncExternalStore(subscribe, () => getPtyActivity(id));
+}
+
+export function useBubbleBusy(id: string): boolean {
+  return useSyncExternalStore(subscribe, () => getPtyActivity(id).busy);
+}
+
 export function useBusyBubbleIds(): Set<string> {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const fn = () => setTick((n) => n + 1);
-    subs.add(fn);
-    return () => { subs.delete(fn); };
-  }, []);
-  const set = new Set<string>();
-  for (const [k, v] of busyByBubble) if (v) set.add(k);
-  return set;
+  return useSyncExternalStore(subscribe, () => busyIds);
 }

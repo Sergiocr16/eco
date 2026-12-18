@@ -36,6 +36,9 @@ function echoed(composer: string, expected: string): boolean {
 // por MCP. La cola ANSI cruda también contiene prompts antiguos ya borrados.
 export class CodexPrompt {
   private readonly term: xterm.Terminal;
+  // El scanner de actividad y las consultas de estado comparten la misma
+  // lectura de pantalla hasta que el PTY cambia o se redimensiona.
+  private renderedState?: CodexState;
   private pending = 0;
   private writes = 0;
   private readonly dialogs = new Map<string, string>();
@@ -66,6 +69,7 @@ export class CodexPrompt {
 
   output(data: string) {
     if (this.disposed) return;
+    this.renderedState = undefined;
     this.writes++;
     this.pending++;
     this.term.write(data, () => { this.pending--; this.changedAt = Date.now(); });
@@ -73,6 +77,7 @@ export class CodexPrompt {
 
   resize(cols: number, rows: number) {
     if (this.disposed) return;
+    this.renderedState = undefined;
     this.term.resize(cols, rows);
     this.changedAt = Date.now();
   }
@@ -90,8 +95,11 @@ export class CodexPrompt {
   }
 
   state(): CodexState {
+    if (this.disposed || this.pending) return 'unknown';
+    if (this.renderedState) return this.renderedState;
     const state = this.inspect();
-    return state === 'skipHooks' ? 'blocked' : state;
+    this.renderedState = state === 'skipHooks' ? 'blocked' : state;
+    return this.renderedState;
   }
 
   private inspect(expected?: string): CodexState | 'skipHooks' {

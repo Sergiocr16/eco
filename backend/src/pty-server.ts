@@ -13,9 +13,10 @@ import { verifyFirebaseIdToken } from './firebase-auth.js';
 import { setMachineUser } from './machine-user.js';
 import { openaiEnvOverrides } from './codex-auth.js';
 import { defaultShell } from './platform.js';
-import { resumableCodexId } from './codex-transcript.js';
+import { rememberCodexSession, resumableCodexId } from './codex-transcript.js';
 import { getClaudeTranscriptState } from './claude-transcript.js';
 import { stripAnsi } from './strip-ansi.js';
+import { PtyActivity } from './pty-activity.js';
 import { CODEX_LAUNCH, CodexPrompt, type CodexState } from './codex-prompt.js';
 
 // uid resuelto en verifyClient (verificación async del ID token de Firebase).
@@ -114,9 +115,8 @@ type PtySession = {
   // Listeners de node-pty, registrados una sola vez por sesión.
   unsubData?: { dispose: () => void };
   unsubExit?: { dispose: () => void };
-  // Detección de "Claude está trabajando vs idle" — basada en inactividad
-  // del output del PTY. Cuando hay output reciente → busy. Cuando pasa
-  // BUSY_IDLE_MS sin output → idle, broadcast event para notificar al user.
+  // Output reciente del PTY para el arranque y las esperas de silencio.
+  // El estado visible de Codex se deriva por separado del turno de la TUI.
   lastOutputAt: number;
   busy: boolean;
   startedAt: number;
@@ -153,25 +153,20 @@ function broadcastPtyStatus(bubbleId: string, running: boolean) {
   } catch { /* noop */ }
 }
 
-function broadcastPtyBusy(bubbleId: string, busy: boolean) {
-  if (!bubbleId) return;
-  try {
-    broadcastServerMessage({ type: 'pty_busy_change', bubbleId, busy });
-  } catch { /* noop */ }
-}
+const activity = new PtyActivity(broadcastServerMessage);
 
 function markBusy(s: PtySession) {
   s.lastOutputAt = Date.now();
   if (s.launchedAt !== null) s.outputSinceLaunch = true;
   if (!s.busy) {
     s.busy = true;
-    broadcastPtyBusy(s.bubbleId, true);
+    if (!s.codexPrompt) activity.update(s);
   }
 }
 
-// Poller global: cada 500 ms revisa todas las sessions y transiciona
-// busy → idle si pasó BUSY_IDLE_MS sin output nuevo. Único timer para
-// no spamear setTimeout por sesión.
+// Codex escribe por fragmentos y xterm los procesa de forma asíncrona.
+// Muestrear tras el render en el scanner compartido, incluso si la salida
+// nunca se interrumpe. En silencio el estado queda estable sin releer xterm.
 let idleTimer: NodeJS.Timeout | null = null;
 function startIdleScanner() {
   if (idleTimer) return;
@@ -181,8 +176,11 @@ function startIdleScanner() {
       if (!s.busy || s.exited) continue;
       if (now - s.lastOutputAt >= BUSY_IDLE_MS) {
         s.busy = false;
-        broadcastPtyBusy(s.bubbleId, false);
+        if (s.agent === 'codex' && s.launchedAt !== null) {
+          rememberCodexSession(s.cwd, s.codexResumed ? undefined : s.startedAt);
+        }
       }
+      if (!s.busy || s.codexPrompt) activity.update(s);
     }
   }, 500);
   idleTimer.unref?.();
@@ -279,6 +277,7 @@ export function ensureBubblePty(
   startIdleScanner();
   session.unsubExit = pty.onExit(({ exitCode, signal }) => {
     session.exited = true;
+    activity.update(session);
     session.codexPrompt?.dispose();
     broadcastToClients({ type: 'exit', code: exitCode, signal });
     for (const c of session.clients) { try { c.close(1000, 'pty_exited'); } catch { /* noop */ } }
@@ -343,7 +342,7 @@ export async function injectPromptToBubble(
   const session = ensureBubblePty(bubbleId, workspace, ownerId, agent);
   const t0 = Date.now();
   if (agent === 'codex' || session.agent === 'codex') {
-    const agentWasBusy = wasExisting && session.busy;
+    const agentWasBusy = wasExisting && activity.terminalBusy(session);
     const target = getWorktree(bubbleId);
     if (!target || resolve(session.cwd) !== resolve(target) || !existsSync(resolve(target, '.git'))) {
       return { spawned: !wasExisting, ptyId: session.ptyId, agentWasBusy, readyAfterMs: 0,
@@ -386,7 +385,7 @@ export function listPtySessions(bubbleId: string): PtySessionInfo[] {
   const out: PtySessionInfo[] = [];
   for (const s of sessions.values()) {
     if (s.bubbleId !== bubbleId || s.exited) continue;
-    out.push({ codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: now - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd });
+    out.push({ codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: activity.terminalBusy(s), idleForMs: now - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd });
   }
   return out.sort((a, b) => a.ptyId.localeCompare(b.ptyId));
 }
@@ -394,7 +393,7 @@ export function listPtySessions(bubbleId: string): PtySessionInfo[] {
 export function getPtySession(bubbleId: string, ptyId: string): PtySessionInfo | null {
   const s = sessions.get(sessionKey(bubbleId, ptyId));
   if (!s || s.exited) return null;
-  return { codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: s.busy, idleForMs: Date.now() - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd };
+  return { codexResumed: s.codexResumed, codexState: s.codexPrompt?.state(), ptyId: s.ptyId, agent: s.agent, busy: activity.terminalBusy(s), idleForMs: Date.now() - s.lastOutputAt, startedAt: s.startedAt, cwd: s.cwd };
 }
 
 // Últimos `maxBytes` del ring buffer crudo (con ANSI) de un terminal.
@@ -481,11 +480,7 @@ export function runningPtyBubbleIds(): string[] {
 // runningPtyBubbleIds: una burbuja con varios terminales cuenta una vez, y
 // alcanza con que uno esté ocupado (el busy es por-burbuja, no por-terminal).
 export function busyPtyBubbleIds(): string[] {
-  const out = new Set<string>();
-  for (const s of sessions.values()) {
-    if (!s.exited && s.busy) out.add(s.bubbleId);
-  }
-  return [...out];
+  return activity.busyBubbleIds();
 }
 
 // Devuelve el snapshot acumulado del ring buffer del PTY de una burbuja.
@@ -514,18 +509,10 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
   // trabajando puede no transicionar por minutos: el agente se veía "idle"
   // en el Dashboard mientras ejecutaba. Se notaba sobre todo desde el
   // celular, donde cada visita abre una conexión nueva.
-  registerSnapshotProvider(() => [
-    ...runningPtyBubbleIds().map((bubbleId) => ({
-      type: 'pty_status' as const,
-      bubbleId,
-      running: true,
-    })),
-    ...busyPtyBubbleIds().map((bubbleId) => ({
-      type: 'pty_busy_change' as const,
-      bubbleId,
-      busy: true,
-    })),
-  ]);
+  registerSnapshotProvider(() => runningPtyBubbleIds().flatMap((bubbleId) => [
+    { type: 'pty_status' as const, bubbleId, running: true },
+    activity.snapshot(bubbleId),
+  ]));
 
   const wss = new WebSocketServer({
     noServer: true,
@@ -696,6 +683,7 @@ export function attachPtyServer(httpServer: Server, _authToken: string) {
     startIdleScanner();
     session.unsubExit = pty.onExit(({ exitCode, signal }) => {
       session.exited = true;
+      activity.update(session);
       session.codexPrompt?.dispose();
       broadcastToClients({ type: 'exit', code: exitCode, signal });
       for (const c of session.clients) {

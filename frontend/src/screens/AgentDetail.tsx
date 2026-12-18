@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { motion, AnimatePresence } from 'motion/react';
 import { apiFetch } from '@/lib/api';
+import { useTerminalSelection } from '@/hooks/useTerminalSelection';
 import { useTokens, useTheme } from '@/design/theme';
 import { terminalBg, terminalFg } from '@/lib/terminal-theme';
 import { isLightTheme } from '@/design/tokens';
@@ -8,7 +9,6 @@ import { RealTerminal, type AgentCli } from '@/components/RealTerminal';
 import { SkillsPicker } from '@/components/SkillsPicker';
 import { useSkills, type SkillInfo } from '@/hooks/useSkills';
 import { useSkillFavorites, skillIdOf } from '@/hooks/useSkillFavorites';
-import { useBubbleBusy } from '@/hooks/usePtyBusyNotifier';
 import { useCliAuth } from '@/hooks/useCliAuth';
 import { writeToBubblePty } from '@/lib/pty-bridge';
 import { useGitChanges } from '@/hooks/useGitChanges';
@@ -149,6 +149,7 @@ type Props = {
   solo?: boolean;
   // False mientras otra bubble u otra pantalla está a la vista (keep-alive).
   visible?: boolean;
+  openRevision?: number;
 };
 
 type Tab = 'terminal' | 'git' | 'browser' | 'server' | 'files' | 'notes';
@@ -189,7 +190,7 @@ const TAB_DEFS: Record<Tab, { labelKey: string; icon: (p: IconProps) => JSX.Elem
 export function AgentDetail({
   bubble, workspaces, onBack, onRename, onClose, onChangeWorkspace,
   onToggleCategory,
-  onOpenInNewWindow, solo = false, visible = true,
+  onOpenInNewWindow, solo = false, visible = true, openRevision = 0,
 }: Props) {
   const t = useTokens();
   const tr = useT();
@@ -220,7 +221,7 @@ export function AgentDetail({
   // Acostado el teléfono tiene ~800px de ancho: ahí sí entran dos paneles.
   const compact = useIsPhoneLandscape();
   const split = useSplitPanels<Tab>(bubble.id, ALL_TABS, 'terminal', !isPhone || compact);
-  const terminal = useTerminalSelection(bubble);
+  const terminal = useTerminalSelection(bubble, visible, openRevision, split.show);
   const agentStatus = useAgentStatus(bubble.id, terminal.agent);
   const splitDir = useSplitDir();
   const hasSplit = split.open.length === 2;
@@ -271,14 +272,12 @@ export function AgentDetail({
     if (isPhoneNow()) return true;
     try { return window.localStorage.getItem(SIDEBAR_COLLAPSE_KEY) === '1'; } catch { return false; }
   });
-  // El agente trabaja mayormente en el PTY (claude CLI), cuyo "busy" se
-  // trackea aparte de bubble.status (que refleja el chat SDK). Sin esto el
-  // título quedaba "idle" aunque el agente estuviera procesando en la terminal.
-  const ptyBusy = useBubbleBusy(bubble.id);
+  const { busy: ptyBusy } = terminal.activity;
   const rawState = (bubble.status as AgentState) || 'idle';
-  const state: AgentState = ptyBusy && (rawState === 'idle' || rawState === 'done')
-    ? 'thinking'
-    : rawState;
+  const state: AgentState = ptyBusy ? 'running' : rawState;
+  const stateLabel = ptyBusy
+    ? tr('detail.agent.state.working')
+    : STATE_LABELS_I18N[state] || tr('state.idle');
   const sColor = stateColor(state, t);
 
   useEffect(() => { setDraft(bubble.title); }, [bubble.title]);
@@ -312,9 +311,10 @@ export function AgentDetail({
   // cambiaban de tab cuando una sola lo pedía.
   useEffect(() => ecoOn('eco:switch_tab', (e) => {
     if (e.bubbleId && e.bubbleId !== bubble.id) return;
+    if (e.tab !== 'terminal') terminal.keepSelection();
     if (e.tab === 'browser') takeBrowserShow(bubble.id);
     split.show(e.tab);
-  }), [bubble.id, split.show]);
+  }), [bubble.id, split.show, terminal.keepSelection]);
   // El MCP pidió el navegador de esta bubble antes de que se montara.
   useEffect(() => {
     if (takeBrowserShow(bubble.id)) split.show('browser');
@@ -329,6 +329,7 @@ export function AgentDetail({
           const badge = id === 'git' ? filesChanged.length : undefined;
           const isOpen = split.open.includes(id);
           const onClick = () => {
+            terminal.keepSelection();
             if (role !== 'single') {
               if (!hasSplit) split.showGroup();
               else if (!locked) split.only(id);
@@ -500,12 +501,12 @@ export function AgentDetail({
               {/* En el mini el título no se leía: el estado queda como punto y
                   grupo/categorías se ven desde el menú "⋯". */}
               {mini ? (
-                <span className="eco-dot" title={STATE_LABELS_I18N[state] || tr('state.idle')}
+                <span className="eco-dot" title={stateLabel}
                   style={{ background: sColor, flexShrink: 0 }}/>
               ) : (
                 <span className="eco-chip">
                   <span className="eco-dot" style={{ background: sColor }}/>
-                  {STATE_LABELS_I18N[state] || tr('state.idle')}
+                  {stateLabel}
                 </span>
               )}
               <ListenReplyButton bubbleId={bubble.id} status={agentStatus}/>
@@ -652,7 +653,7 @@ export function AgentDetail({
             )}
             {/* El estado ya lo muestra el punto del AgentGlyph al lado: en el
                 teléfono este Pill es información repetida que gasta la línea. */}
-            {!isPhone && <Pill color={sColor}>{STATE_LABELS_I18N[state] || tr('state.idle')}</Pill>}
+            {!isPhone && <Pill color={sColor}>{stateLabel}</Pill>}
             {!isPhone && <ListenReplyButton bubbleId={bubble.id} status={agentStatus}/>}
             {/* Chips de categorías — clickeables: abren el menú para cambiarlas.
                 "arriba donde está el nombre", como pidió el user. */}
@@ -848,7 +849,7 @@ export function AgentDetail({
           bubble={bubble}
           agentStatus={agentStatus}
           filesChanged={filesChanged}
-          onGoTab={(target) => { split.show(target); if (isPhone) setSidebarCollapsed(() => true); }}
+          onGoTab={(target) => { terminal.keepSelection(); split.show(target); if (isPhone) setSidebarCollapsed(() => true); }}
           onRename={onRename}
           collapsed={sidebarCollapsed}
           setCollapsed={setSidebarCollapsed}
@@ -967,36 +968,15 @@ function writeExtraTerms(bubbleId: string, terms: ExtraTerm[]) {
   } catch { /* noop */ }
 }
 
-// Recordar la selección si se vuelve a montar el detalle en esta sesión.
-const activeTermByBubble = new Map<string, string>();
-
-function useTerminalSelection(bubble: Bubble) {
-  // Elegir antes del primer render evita montar también el PTY de Claude en Codex.
-  const defaultId = bubble.agent === 'codex' ? 'codex' : 'main';
-  const [activeId, setActiveId] = useState<string>(() => activeTermByBubble.get(bubble.id) ?? defaultId);
-  useEffect(() => { activeTermByBubble.set(bubble.id, activeId); }, [bubble.id, activeId]);
-  // Las shells auxiliares no tienen historial de agente propio.
-  const agent: NonNullable<Bubble['agent']> = activeId === 'codex' ? 'codex'
-    : activeId === 'main' ? 'claude' : bubble.agent ?? 'claude';
-  return { defaultId, activeId, setActiveId, agent };
-}
-
 function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: ReturnType<typeof useTerminalSelection> }) {
   const tr = useT();
   // iPad mini: las pestañas viajan en la fila de la barra de teclas en vez de
   // ocupar una fila propia arriba del terminal.
   const mini = useIsMiniTablet();
   const [extras, setExtras] = useState<ExtraTerm[]>(() => readExtraTerms(bubble.id));
-  const { defaultId, activeId, setActiveId } = selection;
+  const { activeId, select, close } = selection;
 
   useEffect(() => { writeExtraTerms(bubble.id, extras); }, [bubble.id, extras]);
-
-  // Migración: la clave persistida hacía que una burbuja donde habías usado
-  // Codex reabriera en Codex tras reiniciar. Ya no se lee; la borramos.
-  useEffect(() => {
-    try { window.localStorage.removeItem(`eco.terminals.active.${bubble.id}`); }
-    catch { /* noop */ }
-  }, [bubble.id]);
 
   // Montaje perezoso: sin esto, tener una pestaña Codex fija spawnearía un
   // proceso `codex` en cada burbuja apenas se abre la pestaña Shell. Una vez
@@ -1007,11 +987,11 @@ function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: Return
     setMounted((prev) => (prev.has(activeId) ? prev : new Set(prev).add(activeId)));
   }, [activeId]);
 
-  // Si la shell activa ya no existe, volver al agente de inicio.
+  // Si la shell activa ya no existe, volver al último agente elegido.
   useEffect(() => {
     if (activeId === 'main' || activeId === 'codex') return;
-    if (!extras.some((x) => x.id === activeId)) setActiveId(defaultId);
-  }, [activeId, extras, defaultId, setActiveId]);
+    if (!extras.some((x) => x.id === activeId)) close(activeId);
+  }, [activeId, extras, close]);
 
   const addShell = useCallback(() => {
     const existingNums = extras
@@ -1021,8 +1001,8 @@ function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: Return
     const id = `shell-${Date.now().toString(36)}`;
     const label = `Shell ${n}`;
     setExtras((prev) => [...prev, { id, label }]);
-    setActiveId(id);
-  }, [extras, setActiveId]);
+    select(id);
+  }, [extras, select]);
 
   const closeShell = useCallback(async (id: string) => {
     // Best-effort kill en el backend. Si falla, igual quitamos la pestaña.
@@ -1032,8 +1012,8 @@ function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: Return
       body: JSON.stringify({ bubbleId: bubble.id, ptyId: id }),
     }).catch(() => { /* noop */ });
     setExtras((prev) => prev.filter((x) => x.id !== id));
-    setActiveId((prev) => (prev === id ? defaultId : prev));
-  }, [bubble.id, defaultId, setActiveId]);
+    close(id);
+  }, [bubble.id, close]);
 
   // 'Claude' y 'Codex' son nombres de producto: no pasan por i18n.
   const tabs: Array<{ id: string; label: string; closable: boolean; agent: AgentCli }> = [
@@ -1048,7 +1028,7 @@ function TerminalTabs({ bubble, selection }: { bubble: Bubble; selection: Return
         <TermTabBtn
           key={tab.id}
           active={tab.id === activeId}
-          onClick={() => setActiveId(tab.id)}
+          onClick={() => select(tab.id)}
           onClose={tab.closable ? () => closeShell(tab.id) : undefined}
         >{tab.label}</TermTabBtn>
       ))}

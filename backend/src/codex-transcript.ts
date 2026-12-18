@@ -1,8 +1,8 @@
 // Rollouts JSONL de Codex TUI. El caller resuelve la burbuja del usuario.
 // Si el formato o la identidad del worktree no coinciden, Eco usa el PTY.
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
+import { closeSync, constants, mkdirSync, renameSync, writeFileSync, fstatSync, lstatSync, openSync, readSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, relative, resolve } from 'node:path';
 import type { Conversation, ConversationTurn, TranscriptState } from './claude-transcript.js';
 
 const START_MARGIN_MS = 2_000;
@@ -92,39 +92,82 @@ function dayPaths(base: string, date: Date): string[] {
   return paths;
 }
 
-function latest(cwd: string, notBefore?: number): Session | null {
-  if (!isWorktree(cwd) || (notBefore !== undefined && !Number.isFinite(notBefore))) return null;
+const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const bookmarkDir = () => join(homedir(), '.eco', 'codex-resume');
+const sessionsDir = () => join(resolve(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex')), 'sessions');
+
+// Solo metadatos. La referencia permite volver a una conversación sin recorrer
+// todas las fechas de Codex ni depender de que siga entre las últimas 128.
+function bookmark(cwd: string, base: string): { path: string; id: string } | null {
+  try {
+    const dir = bookmarkDir();
+    if (!safeDirectory(dir)) return null;
+    const ref = withFile(join(dir, basename(cwd) + '.json'), (fd, size) =>
+      size <= 1024 ? JSON.parse(chunk(fd, 0, size)) : null);
+    if (!ref || typeof ref.id !== 'string' || !UUID.test(ref.id) || typeof ref.file !== 'string' ||
+        !/^\d{4}\/\d\d\/\d\d\/rollout-[\w-]+\.jsonl$/.test(ref.file)) return null;
+    const [year, month, day] = ref.file.split('/');
+    if (!safeDirectory(join(base, year)) || !safeDirectory(join(base, year, month)) ||
+        !safeDirectory(join(base, year, month, day))) return null;
+    return { path: join(base, ref.file), id: ref.id };
+  } catch { return null; }
+}
+
+function remember(cwd: string, state: TranscriptState) {
+  if (!state.lastUserAt || !state.sessionId || !UUID.test(state.sessionId)) return;
+  try {
+    const base = sessionsDir();
+    const prior = bookmark(cwd, base);
+    if (prior?.path === state.path && prior.id === state.sessionId) return;
+    const dir = bookmarkDir();
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!safeDirectory(dir)) return;
+    const dest = join(dir, basename(cwd) + '.json');
+    const tmp = dest + '.' + process.pid + '.tmp';
+    const file = relative(base, state.path).replaceAll('\\', '/');
+    writeFileSync(tmp, JSON.stringify({ id: state.sessionId, file }), { flag: 'wx', mode: 0o600 });
+    renameSync(tmp, dest);
+  } catch { /* La terminal también funciona sin permiso para guardar la referencia. */ }
+}
+
+function candidates(cwd: string, notBefore?: number): Session[] {
+  if (!isWorktree(cwd) || (notBefore !== undefined && !Number.isFinite(notBefore))) return [];
   const eco = join(homedir(), '.eco');
-  if (!safeDirectory(eco) || !safeDirectory(join(eco, 'worktrees')) || !safeDirectory(cwd)) return null;
-  const home = resolve(process.env.CODEX_HOME?.trim() || join(homedir(), '.codex'));
-  const base = join(home, 'sessions');
-  if (!safeDirectory(home) || !safeDirectory(base)) return null;
+  if (!safeDirectory(eco) || !safeDirectory(join(eco, 'worktrees')) || !safeDirectory(cwd)) return [];
+  const base = sessionsDir();
+  if (!safeDirectory(resolve(base, '..')) || !safeDirectory(base)) return [];
   const after = notBefore === undefined ? 0 : notBefore - START_MARGIN_MS;
-  let best: Session | null = null;
-  let remaining = MAX_FILES;
+  const ref = notBefore === undefined ? bookmark(cwd, base) : null;
+  const files = new Set<string>();
+  if (ref) files.add(ref.path);
   for (const day of dates(notBefore)) {
-    let paths: string[];
-    try { paths = dayPaths(base, day); } catch { continue; }
-    for (const path of paths) {
-      if (remaining === 0) return best;
-      remaining--;
-      try {
-        const st = lstatSync(path);
-        if (!st.isFile() || !owned(st.uid) || st.nlink !== 1 || st.mtimeMs < after) continue;
-        let cached = headers.get(path);
-        if (cached?.ctimeMs !== st.ctimeMs || cached.ino !== st.ino) {
-          const session = withFile(path, (fd, size) => header(fd, size, path));
-          cached = { ctimeMs: st.ctimeMs, ino: st.ino, session };
-          if (headers.size >= MAX_FILES * 2) headers.clear();
-          headers.set(path, cached);
-        }
-        const session = cached.session;
-        if (session?.cwd === cwd && session.startedAt >= after && (!best || session.startedAt > best.startedAt)) best = session;
-      } catch { /* Archivo todavía incompleto o eliminado durante el recorrido. */ }
-    }
-    if (best) break;
+    if (files.size >= MAX_FILES) break;
+    try {
+      for (const path of dayPaths(base, day)) {
+        files.add(path);
+        if (files.size >= MAX_FILES) break;
+      }
+    } catch { continue; }
   }
-  return best;
+  const found: (Session & { updatedAt: number })[] = [];
+  for (const path of files) {
+    try {
+      const st = lstatSync(path);
+      if (!st.isFile() || !owned(st.uid) || st.nlink !== 1 || st.mtimeMs < after) continue;
+      let cached = headers.get(path);
+      if (cached?.ctimeMs !== st.ctimeMs || cached.ino !== st.ino) {
+        const session = withFile(path, (fd, size) => header(fd, size, path));
+        cached = { ctimeMs: st.ctimeMs, ino: st.ino, session };
+        if (headers.size >= MAX_FILES * 2) headers.clear();
+        headers.set(path, cached);
+      }
+      const session = cached.session;
+      if (session?.cwd !== cwd || session.startedAt < after || (ref?.path === path && ref.id !== session.sessionId)) continue;
+      found.push({ ...session, updatedAt: st.mtimeMs });
+    } catch { /* Archivo incompleto o eliminado durante el recorrido. */ }
+  }
+  // Una conversación retomada puede haberse creado antes que otras del worktree.
+  return found.sort((a, b) => b.updatedAt - a.updatedAt || b.startedAt - a.startedAt);
 }
 
 type Snapshot = { state: TranscriptState; turns: ConversationTurn[]; partial: boolean };
@@ -203,10 +246,9 @@ function textBlocks(content: unknown, type: string): string {
   return content.filter(b => b?.type === type && typeof b.text === 'string').map(b => b.text).join('\n').trim();
 }
 
-function read(cwd: string, lastTurns: number, notBefore?: number): Snapshot | null {
+function readSession(found: Session, lastTurns: number): Snapshot | null {
+  const cwd = found.cwd;
   try {
-    const found = latest(cwd, notBefore);
-    if (!found) return null;
     return withFile(found.path, (fd, size, mtimeMs) => {
       // Verificar el archivo abierto, incluso en un acierto de caché.
       const meta = header(fd, size, found.path);
@@ -224,9 +266,25 @@ function read(cwd: string, lastTurns: number, notBefore?: number): Snapshot | nu
       }
       return result;
     });
-  } catch {
-    return null;
-  }
+  } catch { return null; }
+}
+
+function read(cwd: string, lastTurns: number, notBefore?: number): Snapshot | null {
+  try {
+    for (const session of candidates(cwd, notBefore).slice(0, 8)) {
+      const result = readSession(session, lastTurns);
+      // Abrir el CLI y salir sin escribir no sustituye una conversación.
+      if (!result || (!result.turns.length && result.state.turnState === 'unknown')) continue;
+      return result;
+    }
+  } catch { /* Sin historial comprobable. */ }
+  return null;
+}
+
+// Solo al quedar ocioso el PTY de Codex, nunca por leer el estado de otra terminal.
+export function rememberCodexSession(cwd: string, notBefore?: number): void {
+  const state = getCodexTranscriptState(cwd, notBefore);
+  if (state) remember(cwd, state);
 }
 
 export function getCodexTranscriptState(cwd: string, notBefore?: number): TranscriptState | null {
@@ -265,7 +323,11 @@ export function readCodexConversation(
 export function resumableCodexId(bubbleId: string, cwd: string): string | null {
   if (!isWorktree(cwd) || basename(cwd) !== bubbleId) return null;
   const state = getCodexTranscriptState(cwd);
-  if (state?.turnState !== 'end_turn' || !state.lastUserAt || !state.lastAssistantAt) return null;
+  // turn_aborted cierra el turno incluso si se interrumpió la primera respuesta.
+  // Nunca reenviar el mensaje: resume solo abre el historial.
+  if (state?.turnState !== 'end_turn' || !state.lastUserAt) return null;
   const id = state.sessionId;
-  return id && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id) ? id : null;
+  if (!id || !UUID.test(id)) return null;
+  remember(cwd, state);
+  return id;
 }

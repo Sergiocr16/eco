@@ -1,3 +1,4 @@
+import { resetPtyActivity, updatePtyActivity, type PtyActivityEvent } from './usePtyBusyNotifier';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { noteBrowserActivity } from '@/lib/browser-pending';
 import type { SocketStatus } from '@/lib/types';
@@ -19,7 +20,7 @@ const WAKE_STALE_MS = 30_000;
 type ServerMsg =
   | { type: 'client_action'; action: ClientAction }
   | { type: 'pty_status'; bubbleId: string; running: boolean }
-  | { type: 'pty_busy_change'; bubbleId: string; busy: boolean }
+  | ({ type: 'pty_busy_change' } & PtyActivityEvent)
   | { type: 'dev_status'; bubbleId: string; role?: 'main' | 'frontend' | 'backend'; status: 'idle' | 'starting' | 'running' | 'stopped' | 'error'; port: number; url: string; command: string; exitCode: number | null; skill?: string }
   | { type: 'dev_log'; bubbleId: string; role: 'main' | 'frontend' | 'backend'; chunk: string }
   | { type: 'doc_updated'; key: string; value: unknown; updatedAt: number }
@@ -155,6 +156,7 @@ export function useEcoSocket({ url, token, handlers }: Options): EcoSocket {
     ws.onopen = () => {
       if (wsRef.current !== ws) return;
       lastFrameAt.current = Date.now();
+      resetPtyActivity();
       setStatus('connected');
       reconnectAttempt.current = 0;
     };
@@ -177,13 +179,10 @@ export function useEcoSocket({ url, token, handlers }: Options): EcoSocket {
           noteBrowserActivity(msg.bubbleId);
         }
         else if (msg.type === 'pty_busy_change') {
-          // Re-emit por eco-bus para que cualquier componente reaccione
-          // (indicador visual + opcionalmente desktop notification).
-          try {
-            window.dispatchEvent(new CustomEvent('eco:pty_busy_change', {
-              detail: { bubbleId: msg.bubbleId, busy: msg.busy },
-            }));
-          } catch { /* noop */ }
+          const { bubbleId, busy, busyAgents } = msg;
+          const event = { bubbleId, busy, busyAgents };
+          updatePtyActivity(event);
+          ecoEmit('eco:pty_busy_change', event);
         }
         else if (msg.type === 'dev_status') {
           handlersRef.current.onDevStatus?.(msg.bubbleId, msg.status, msg.url, msg.command, msg.skill, msg.role);
