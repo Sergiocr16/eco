@@ -5,6 +5,7 @@
 // list_bubbles / create_bubble; el backend valida id + dueño en cada llamada.
 
 import { z } from 'zod';
+import { CONTROL_TOOLS } from './control-tools.js';
 import {
   createBubble,
   listBubbles,
@@ -15,6 +16,7 @@ import {
   requestCloseBubble,
   renameBubble,
   focusBubble,
+  navigateUi,
   setBubbleCategories,
   listCategories,
   listGroups,
@@ -115,8 +117,8 @@ const AgentArg = z.enum(['claude', 'codex']).optional()
 const CreateBubbleSchema = z.object({
   title: z.string().min(1).max(120).describe('Título corto y descriptivo del agente (3-6 palabras).'),
   workspace: z.string().optional().describe(
-    'Path absoluto del workspace donde el agente trabajará. Si se omite, se autodetecta usando el cwd ' +
-    'actual de Claude Code y se busca un workspace permitido de Eco que lo contenga.',
+    'Path absoluto del workspace donde el agente trabajará (los permitidos salen de list_workspaces). Si se omite, ' +
+    'se autodetecta usando el cwd actual de Claude Code y se busca un workspace permitido de Eco que lo contenga.',
   ),
   base_branch: z.string().optional().describe('Rama git base desde la cual crear el worktree del agente. Si se omite, parte de HEAD del workspace.'),
   initial_prompt: z.string().max(16_000).optional().describe(
@@ -377,13 +379,50 @@ const renameBubbleTool = defineTool(
   },
 );
 
+const TAB_LABEL: Record<string, string> = {
+  terminal: 'Terminal', git: 'Git', browser: 'Navegador', server: 'Server', files: 'Archivos', notes: 'Notas',
+};
+
 const focusBubbleTool = defineTool(
   'focus_bubble',
-  'Abre/enfoca la bubble en la ventana de Eco (como clickearla en el Dashboard). Requiere Eco abierto.',
-  z.object({ bubble_id: BubbleId }),
+  'Abre la bubble en la ventana de Eco, a la vista del usuario (como clickearla en el Dashboard), y opcionalmente ' +
+  'un panel: tab terminal | git | browser | server | files | notes. git_view elige Cambios / Historial / PRs; file abre ' +
+  'un archivo del worktree en el editor (implica files); url navega el navegador de la bubble (implica browser). ' +
+  'Usala cuando el usuario quiera VER algo en Eco ("abrí la bubble X en el navegador"). Requiere Eco abierto.',
+  z.object({
+    bubble_id: BubbleId,
+    tab: z.enum(['terminal', 'git', 'browser', 'server', 'files', 'notes']).optional(),
+    git_view: z.enum(['changes', 'history', 'prs']).optional(),
+    file: z.string().min(1).max(4096).optional().describe('Path relativo al worktree.'),
+    url: z.string().url().max(4000).optional().describe('http/https.'),
+  }),
   async (args) => {
-    await focusBubble(args.bubble_id);
-    return textResult(`Eco abrió la bubble ${args.bubble_id}.`);
+    const r = await focusBubble(args.bubble_id, { tab: args.tab, gitView: args.git_view, file: args.file, url: args.url });
+    const extra = [
+      r.tab ? `tab ${TAB_LABEL[r.tab] ?? r.tab}` : '',
+      args.git_view ? `vista ${args.git_view}` : '',
+      args.file ? `archivo ${args.file}` : '',
+      args.url ? `URL ${args.url}` : '',
+    ].filter(Boolean).join(', ');
+    return textResult(`Eco abrió la bubble ${args.bubble_id}${extra ? ` (${extra})` : ''}.`);
+  },
+);
+
+const SCREEN_LABEL: Record<string, string> = {
+  dashboard: 'Dashboard', archived: 'Archivados', settings: 'Ajustes', admin: 'Admin', folders: 'Carpetas', files: 'Archivos',
+};
+
+const navigateEcoTool = defineTool(
+  'navigate_eco',
+  'Cambia la pantalla de Eco a la vista del usuario: dashboard (con view grid | kanban | graph), archived, settings, ' +
+  'admin, folders, files. Para abrir una bubble usá focus_bubble. Requiere Eco abierto.',
+  z.object({
+    screen: z.enum(['dashboard', 'archived', 'settings', 'admin', 'folders', 'files']),
+    view: z.enum(['grid', 'kanban', 'graph']).optional().describe('Solo con dashboard.'),
+  }),
+  async (args) => {
+    await navigateUi(args.screen, args.screen === 'dashboard' ? args.view : undefined);
+    return textResult(`Eco muestra ${SCREEN_LABEL[args.screen]}${args.screen === 'dashboard' && args.view ? ` (vista ${args.view})` : ''}.`);
   },
 );
 
@@ -608,6 +647,7 @@ export const TOOLS: ToolDef[] = [
   closeBubbleTool,
   renameBubbleTool,
   focusBubbleTool,
+  navigateEcoTool,
   setBubbleCategoryTool,
   listCategoriesTool,
   listGroupsTool,
@@ -618,5 +658,6 @@ export const TOOLS: ToolDef[] = [
   setBubbleGroupTool,
   devServerTool,
   getBubbleDiffTool,
+  ...CONTROL_TOOLS,
   ...BROWSER_TOOLS,
 ];

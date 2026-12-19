@@ -136,12 +136,16 @@ export function attachBrowserMirror(httpServer: Server): void {
     }
 
     ws.on('message', (raw) => {
-      let msg: { type?: unknown; event?: unknown; tabId?: unknown };
+      let msg: { type?: unknown; event?: unknown; tabId?: unknown; w?: unknown; h?: unknown };
       try { msg = JSON.parse(raw.toString()); } catch { return; }
       if (msg.type === 'input' && msg.event && typeof msg.event === 'object') {
         bridgeNotify({ type: 'mirror_input', bubbleId, event: msg.event });
       } else if (msg.type === 'select' && typeof msg.tabId === 'string' && ID_RE.test(msg.tabId)) {
         broadcastClientActionToUser(uid, { kind: 'browser_tab', id: bubbleId, op: 'select', tabId: msg.tabId });
+      } else if (msg.type === 'viewport' && typeof msg.w === 'number' && typeof msg.h === 'number') {
+        // Tamaño del panel de quien mira: el escritorio ajusta el alto de la
+        // página a esa proporción. Con varios mirando gana el último.
+        bridgeNotify({ type: 'mirror_viewport', bubbleId, w: msg.w, h: msg.h });
       } else if (msg.type === 'show') {
         // El escritorio tenía otra bubble a la vista: su webview no produce frames.
         broadcastClientActionToUser(uid, { kind: 'open_browser', id: bubbleId });

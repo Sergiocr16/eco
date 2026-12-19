@@ -80,6 +80,7 @@ export function Dashboard(props: Props) {
     setViewState(v);
     try { window.localStorage.setItem('eco.dashboard.view', v); } catch { /* noop */ }
   };
+  useEffect(() => ecoOn('eco:dashboard_view', (e) => setViewState(e.view)), []);
   const isPhone = useIsPhone();
   // El grafo se dibuja en todos lados: el pan y el arrastre de nodos pasaron
   // a Pointer Events, así que funcionan con el dedo igual que con el mouse, y

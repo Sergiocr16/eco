@@ -46,7 +46,25 @@ export function BrowserMirror({ bubbleId, onExit }: { bubbleId: string; onExit: 
   // max-width/max-height alone only shrank it, so a small desktop webview
   // showed as a thumbnail in a wide panel.
   const [fit, setFit] = useState<{ w: number; h: number } | null>(null);
+  // El escritorio ajusta el alto de su página a la proporción de este panel, así
+  // el frame lo llena sin franjas (solo con el preset escritorio).
+  const sentViewport = useRef('');
+  const viewportTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const sendViewport = useCallback((force = false) => {
+    const stage = stageRef.current;
+    const ws = sockRef.current;
+    if (!stage || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const w = stage.clientWidth;
+    const h = stage.clientHeight;
+    if (w < 50 || h < 50) return;
+    const key = `${w}x${h}`;
+    if (!force && key === sentViewport.current) return;
+    sentViewport.current = key;
+    ws.send(JSON.stringify({ type: 'viewport', w, h }));
+  }, []);
   const refit = useCallback(() => {
+    clearTimeout(viewportTimer.current);
+    viewportTimer.current = setTimeout(() => sendViewport(), 250);
     const stage = stageRef.current;
     const { w, h } = frameSize.current;
     if (!stage || !w || !h) return;
@@ -88,6 +106,7 @@ export function BrowserMirror({ bubbleId, onExit }: { bubbleId: string; onExit: 
       ws.onopen = () => {
         if (sockRef.current !== ws) return;
         setStatus('connecting');
+        sendViewport(true);
         waitTimer = setTimeout(() => { if (!gotFrame.current) setStatus((s) => (s === 'no_desktop' ? s : 'waiting')); }, FIRST_FRAME_MS);
       };
       ws.onmessage = (ev) => {
@@ -118,13 +137,14 @@ export function BrowserMirror({ bubbleId, onExit }: { bubbleId: string; onExit: 
 
     return () => {
       disposed = true;
+      clearTimeout(viewportTimer.current);
       clearTimeout(retry);
       clearTimeout(waitTimer);
       const ws = sockRef.current;
       sockRef.current = null;
       if (ws) { ws.onclose = null; ws.onmessage = null; try { ws.close(); } catch { /* noop */ } }
     };
-  }, [bubbleId, refit]);
+  }, [bubbleId, refit, sendViewport]);
 
   // Posición normalizada dentro de la imagen (0..1). El <img> mide lo mismo
   // que el frame dibujado, así que su rect es el de la página.

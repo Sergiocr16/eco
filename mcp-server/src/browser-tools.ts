@@ -6,7 +6,7 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, extname, isAbsolute } from 'node:path';
 import { z } from 'zod';
-import { browserAction } from './client.js';
+import { browserAction, focusBubble } from './client.js';
 import { BubbleId, defineTool, textResult, type ToolDef, type ToolResult } from './tool-kit.js';
 
 type PageInfo = { url: string; title: string; loading: boolean; cursor: number };
@@ -61,16 +61,18 @@ function clip(s: string, max: number): string {
 const browserOpenTool = defineTool(
   'browser_open',
   'Prepara el navegador de la bubble en Eco (su tab Navegador; el usuario lo ve en vivo si tiene esa bubble abierta) y, con url, navega ahí ' +
-  'esperando la carga. Es el primer paso antes de las demás tools browser_*; trabaja en segundo plano: no cambia la bubble que el usuario tiene a la vista (para mostrársela, focus_bubble). ' +
+  'esperando la carga. Es el primer paso antes de las demás tools browser_*; trabaja en segundo plano salvo show: true, que además trae la bubble al frente con el tab Navegador (usalo si el usuario quiere ver lo que hacés). ' +
   'Devuelve URL, título, pestañas y el cursor de consola/red.',
   z.object({
     bubble_id: BubbleId,
     url: z.string().url().max(4000).optional().describe('URL a abrir (http/https). Sin url muestra lo que ya tenga.'),
     tab_id: TabId,
+    show: z.boolean().optional().describe('true = además trae la bubble al frente en Eco con el tab Navegador, para que el usuario vea en vivo lo que hacés.'),
   }),
   async (args) => {
     const r = await browserAction<PageInfo & { tabs?: TabInfo[]; loaded?: boolean; view?: ViewInfo }>(args.bubble_id, 'open', args.url ? { url: args.url } : {}, args.tab_id);
-    const lines = [`Navegador de la bubble ${args.bubble_id} visible en Eco.`, pageLine(r)];
+    if (args.show) await focusBubble(args.bubble_id, { tab: 'browser' });
+    const lines = [`Navegador de la bubble ${args.bubble_id} ${args.show ? 'a la vista del usuario' : 'listo (en segundo plano)'} en Eco.`, pageLine(r)];
     if (r.loaded === false) lines.push('La página siguió cargando después del tiempo de espera.');
     if (r.tabs) lines.push(tabsBlock(r.tabs));
     lines.push(viewLine(r.view));

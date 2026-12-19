@@ -1,4 +1,6 @@
 import { createPortal } from 'react-dom';
+import { McpPublicCard } from '@/components/McpPublicCard';
+import { WorkspaceSetupPrompt } from '@/components/WorkspaceSetupPrompt';
 import { useEffect, useMemo, useRef, useState, type ReactNode, type CSSProperties } from 'react';
 import { lockOnStartEnabled, setLockOnStart } from '@/lib/lock-pin';
 import { useTheme, useTokens } from '@/design/theme';
@@ -1254,6 +1256,7 @@ function WorkspaceServerConfigField({ workspace }: { workspace: string }) {
             </div>
           )}
           <div className="eco-sub">{tr('settings.srv.hint')}</div>
+          <WorkspaceSetupPrompt workspace={workspace}/>
         </div>
       )}
 
@@ -2055,6 +2058,11 @@ function SectionIntegrations() {
       <section className="eco-vstack">
         <div className="eco-eyebrow">{tr('settings.mcp.label')}</div>
         <McpCard/>
+      </section>
+
+      <section className="eco-vstack">
+        <div className="eco-eyebrow">{tr('settings.mcp_public.label')}</div>
+        <McpPublicCard/>
       </section>
 
       {watchBridgeSupported() && (

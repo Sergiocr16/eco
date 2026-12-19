@@ -66,6 +66,11 @@ function ensureApp(): FirebaseApp {
   return app;
 }
 
+/** API key web de Firebase (pública). La usa el conector público del MCP para el login de su página de autorización. */
+export function firebaseWebApiKey(): string | null {
+  return readConfig()?.apiKey ?? null;
+}
+
 export function firebaseConfigured(): boolean {
   return readConfig() !== null;
 }

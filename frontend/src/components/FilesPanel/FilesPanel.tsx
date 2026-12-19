@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { takeFileOpen } from '@/lib/pending-file';
 import { createPortal } from 'react-dom';
 import { cx, IconBtn } from '@/design/primitives';
 import { IconAlert, IconX } from '@/design/icons';
@@ -237,6 +238,7 @@ export function FilesPanel({ bubbleId, workspace }: Props) {
   useEffect(() => {
     return ecoOn('eco:files:open_path', (d) => {
       if (d.bubbleId !== bubbleId) return;
+      takeFileOpen(bubbleId);
       void onOpenFileRef.current?.(d.path);
     });
   }, [bubbleId]);
@@ -244,6 +246,11 @@ export function FilesPanel({ bubbleId, workspace }: Props) {
   // re-suscribirse en cada render.
   const onOpenFileRef = useRef<((p: string) => Promise<void>) | null>(null);
   useEffect(() => { onOpenFileRef.current = onOpenFile; }, [onOpenFile]);
+  // Pedido que llegó antes de que este panel montara.
+  useEffect(() => {
+    const p = takeFileOpen(bubbleId);
+    if (p) void onOpenFileRef.current?.(p);
+  }, [bubbleId]);
 
   const onCloseFile = useCallback((relPath: string) => {
     setOpenFiles((prev) => {

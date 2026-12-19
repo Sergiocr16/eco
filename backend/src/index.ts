@@ -33,6 +33,8 @@ import * as gitAdv from './git-ops-advanced.js';
 import * as devServer from './dev-server.js';
 import * as obsidian from './obsidian.js';
 import * as tailnet from './tailnet.js';
+import * as mcpPublic from './mcp-public.js';
+import { registerMcpRoutes } from './mcp-routes.js';
 import * as localTts from './local-tts.js';
 import * as nosleep from './nosleep.js';
 import { getClaudeAuthStatus } from './claude-auth.js';
@@ -167,6 +169,7 @@ const MCP_FREE: Array<{ method: string; path: string }> = [
   { method: 'POST', path: '/bubble/request-close' },
   { method: 'POST', path: '/bubble/rename' },
   { method: 'POST', path: '/bubble/focus' },
+  { method: 'POST', path: '/ui/navigate' },
   { method: 'POST', path: '/bubble/categories' },
   { method: 'GET', path: '/categories' },
   { method: 'GET', path: '/groups' },
@@ -177,6 +180,19 @@ const MCP_FREE: Array<{ method: string; path: string }> = [
   { method: 'POST', path: '/bubble/dev' },
   { method: 'POST', path: '/bubble/diff' },
   { method: 'POST', path: '/bubble/browser' },
+  // mcp-routes.ts: control de Eco desde afuera (cada handler valida id + dueño).
+  { method: 'GET', path: '/mcp/workspaces' },
+  { method: 'POST', path: '/mcp/workspace-env' },
+  { method: 'POST', path: '/mcp/workspace-server' },
+  { method: 'GET', path: '/mcp/attention' },
+  { method: 'POST', path: '/bubble/restore' },
+  { method: 'POST', path: '/bubble/git' },
+  { method: 'POST', path: '/bubble/files' },
+  { method: 'POST', path: '/bubble/exec' },
+  { method: 'POST', path: '/bubble/notes' },
+  { method: 'POST', path: '/bubble/dev-logs' },
+  // Login del conector público (mcp-server/src/http.ts): solo verifica credenciales del dueño.
+  { method: 'POST', path: '/mcp-public/login' },
 ];
 function isMcpFreePath(method: string, path: string): boolean {
   return MCP_FREE.some((r) => r.method === method && r.path === path);
@@ -922,6 +938,46 @@ app.delete('/config/mcp', async (_req: Request, res: Response) => {
   } catch (e) {
     fromException(res, e, 'mcp.uninstall_failed', 'No se pudo desinstalar el MCP');
   }
+});
+
+// Conector público del MCP para claude.ai (Tailscale Funnel :8443 + OAuth). Ver
+// mcp-public.ts. El toggle manda la API key web de Firebase (pública) porque el
+// backend no la tiene y la página de autorización la necesita para el login.
+app.get('/config/mcp-public', requireAdmin, (_req: Request, res: Response) => {
+  res.json(mcpPublic.mcpPublicStatus());
+});
+
+const McpPublicConfigSchema = z.object({
+  enabled: z.boolean(),
+  firebaseApiKey: z.string().max(100).optional(),
+});
+app.post('/config/mcp-public', requireAdmin, async (req: Request, res: Response) => {
+  const parsed = McpPublicConfigSchema.safeParse(req.body);
+  if (!parsed.success) return errResponse(res, 400, 'http.bad_request', 'Body inválido');
+  const { enabled, firebaseApiKey } = parsed.data;
+  if (firebaseApiKey !== undefined && !mcpPublic.isValidFirebaseApiKey(firebaseApiKey)) {
+    return errResponse(res, 400, 'http.bad_request', 'API key de Firebase inválida');
+  }
+  const prev = mcpPublic.readMcpPublicConfig();
+  const key = firebaseApiKey ?? prev.firebaseApiKey;
+  mcpPublic.saveMcpPublicConfig({ enabled, ...(key ? { firebaseApiKey: key } : {}) });
+  res.json(enabled ? await mcpPublic.startMcpPublic() : await mcpPublic.stopMcpPublic());
+});
+
+app.post('/config/mcp-public/revoke', requireAdmin, async (_req: Request, res: Response) => {
+  res.json(await mcpPublic.revokeAllMcpPublic());
+});
+
+const McpPublicLoginSchema = z.object({
+  email: z.string().min(3).max(320),
+  password: z.string().min(1).max(512),
+});
+app.post('/mcp-public/login', async (req: Request, res: Response) => {
+  const parsed = McpPublicLoginSchema.safeParse(req.body);
+  if (!parsed.success) return errResponse(res, 400, 'login.invalid', 'Credenciales inválidas');
+  const r = await mcpPublic.verifyOwnerLogin(parsed.data.email, parsed.data.password);
+  if (!r.ok) return errResponse(res, r.status, r.code, r.message);
+  res.json({ ok: true });
 });
 
 // Silenciar warning de "import no usado" para hasGithubCredentials —
@@ -2318,6 +2374,16 @@ app.post('/bubble/request-close', async (req: Request, res: Response) => {
   res.json({ ok: true, bubbleId: bubble.id, permanent, confirmed: r.confirmed, archived: r.bubble?.archived ?? permanent });
 });
 
+registerMcpRoutes(app, {
+  errResponse,
+  resolveOwnedBubble,
+  requireUiForOwner,
+  buildBubbleStatus,
+  gitSummaryFor,
+  invalidateFileChanges,
+  uiConfirmMs: UI_CONFIRM_MS,
+});
+
 const BubbleRenameSchema = z.object({
   bubbleId: z.string().min(1).max(128),
   title: z.string().trim().min(1).max(120),
@@ -2336,12 +2402,45 @@ app.post('/bubble/rename', async (req: Request, res: Response) => {
   res.json({ ok: true, bubbleId: bubble.id, title, confirmed: r.confirmed });
 });
 
+const BubbleFocusSchema = z.object({
+  bubbleId: z.string().min(1).max(128),
+  tab: z.enum(['terminal', 'git', 'browser', 'server', 'files', 'notes']).optional(),
+  gitView: z.enum(['changes', 'history', 'prs']).optional(),
+  file: z.string().min(1).max(4096).optional(),
+  url: z.string().url().max(4000).refine((u) => /^https?:\/\//i.test(u), 'Solo http/https').optional(),
+});
 app.post('/bubble/focus', (req: Request, res: Response) => {
-  const bubble = resolveOwnedBubble(req, res, req.body?.bubbleId);
+  const parsed = BubbleFocusSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  const bubble = resolveOwnedBubble(req, res, parsed.data.bubbleId);
   if (!bubble) return;
   if (!requireUiForOwner(res, bubble.ownerId)) return;
-  broadcastClientActionToUser(bubble.ownerId, { kind: 'focus_bubble', id: bubble.id });
-  res.json({ ok: true, bubbleId: bubble.id });
+  const { tab: rawTab, gitView, file, url } = parsed.data;
+  // file y url implican su tab; gitView implica git.
+  const tab = rawTab ?? (file ? 'files' : url ? 'browser' : gitView ? 'git' : undefined);
+  broadcastClientActionToUser(bubble.ownerId, {
+    kind: 'focus_bubble', id: bubble.id,
+    ...(tab ? { tab } : {}), ...(gitView ? { gitView } : {}), ...(file ? { file } : {}), ...(url ? { url } : {}),
+  });
+  res.json({ ok: true, bubbleId: bubble.id, ...(tab ? { tab } : {}) });
+});
+
+const UiNavigateSchema = z.object({
+  screen: z.enum(['dashboard', 'archived', 'settings', 'admin', 'folders', 'files']),
+  view: z.enum(['grid', 'kanban', 'graph']).optional(),
+});
+app.post('/ui/navigate', (req: Request, res: Response) => {
+  const uid = req.ecoUser?.id;
+  if (!uid) return errResponse(res, 401, 'auth.required', 'Sesión requerida');
+  const parsed = UiNavigateSchema.safeParse(req.body);
+  if (!parsed.success) {
+    return errResponse(res, 400, 'http.invalid_body', parsed.error.issues[0]?.message ?? 'Cuerpo inválido');
+  }
+  if (!requireUiForOwner(res, uid)) return;
+  broadcastClientActionToUser(uid, { kind: 'navigate', ...parsed.data });
+  res.json({ ok: true, ...parsed.data });
 });
 
 const BubbleCategoriesSchema = z.object({
@@ -3280,6 +3379,8 @@ server.listen(config.port, config.host, () => {
   // el :443 de la app en cada reinicio y el cliente remoto recibía el JSON
   // de "X-Eco-Client requerido" en vez de la página.
   if (servesFrontend) void tailnet.restoreTailnet(config.port);
+  // Mismo criterio para el conector público: solo la app empaquetada se publica sola.
+  if (servesFrontend) void mcpPublic.restoreMcpPublic();
 
   // GC de worktrees: limpia los que no tienen cambios al startup. En segundo
   // plano — el server ya escucha y no debe esperar a que terminen cientos de git.

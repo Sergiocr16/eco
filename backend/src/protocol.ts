@@ -21,7 +21,19 @@ export type ClientAction =
   | { kind: 'archive_bubble'; id: string }
   | { kind: 'delete_bubble'; id: string }
   | { kind: 'rename_bubble'; id: string; title: string }
-  | { kind: 'focus_bubble'; id: string }
+  | {
+      kind: 'focus_bubble';
+      id: string;
+      tab?: 'terminal' | 'git' | 'browser' | 'server' | 'files' | 'notes';
+      gitView?: 'changes' | 'history' | 'prs';
+      file?: string;
+      url?: string;
+    }
+  | {
+      kind: 'navigate';
+      screen: 'dashboard' | 'archived' | 'settings' | 'admin' | 'folders' | 'files';
+      view?: 'grid' | 'kanban' | 'graph';
+    }
   // Muestra el navegador de la bubble (tools browser_* del MCP) y navega a `url`.
   | { kind: 'open_browser'; id: string; url?: string }
   | { kind: 'browser_tab'; id: string; op: 'new' | 'select' | 'close'; tabId: string; url?: string; isolated?: boolean }
@@ -30,7 +42,10 @@ export type ClientAction =
   | { kind: 'upsert_group'; group: { id: string; name: string } }
   | { kind: 'delete_group'; groupId: string }
   | { kind: 'archive_group'; groupId: string; archived: boolean }
-  | { kind: 'set_bubble_group'; id: string; groupId: string | null };
+  | { kind: 'set_bubble_group'; id: string; groupId: string | null }
+  | { kind: 'unarchive_bubble'; id: string }
+  // Pedido con respuesta: la UI lo resuelve y contesta en POST /ui/reply con el mismo requestId.
+  | { kind: 'notes_request'; requestId: string; id: string; op: 'list' | 'add'; note?: { title: string; body: string } };
 
 export type ServerMessage =
   | { type: 'client_action'; action: ClientAction }
@@ -54,4 +69,6 @@ export type ServerMessage =
   // Un agente está manejando el navegador de esa bubble (tools browser_*). Los
   // clientes sin <webview> (web/iPad) pasan a mostrar el espejo del escritorio.
   | { type: 'browser_activity'; bubbleId: string }
+  // La config de una carpeta cambió fuera de la UI (tool workspace_env del MCP): re-hidratar.
+  | { type: 'workspace_config_changed'; workspace: string }
   | { type: 'heartbeat' };

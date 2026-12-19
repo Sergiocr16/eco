@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useState, type JSX } from 'react';
 import { useT } from '@/hooks/useI18n';
 import { IconArchive, IconGroup, IconRotateCcw, IconSearch, IconTrash, IconX } from '@/design/icons';
 import { Btn, Card, IconBtn, IconTile, PageHeader, bubbleLetter } from '@/design/primitives';
@@ -46,6 +46,7 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
     })
     .filter((c) => c.items.length > 0 || !query.trim());
   const loose = list.filter((b) => !taken.has(b.id));
+  const blocks = archivedTimeline(grouped, byCategory, loose);
   const renderRow = (b: Bubble) => (
     <ArchivedRow
       key={b.id}
@@ -75,60 +76,16 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
         ) : undefined}
       />
 
-      {/* Los agentes de un grupo siguen juntos al archivarse: una tarjeta por grupo. */}
-      {grouped.map(({ group, items }) => (
-        <Card key={group.id} variant="list">
-          <div className="eco-row" style={{ minHeight: 0 }}>
-            <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
-              <IconGroup size={13} strokeWidth={2.2} style={{ flex: 'none' }}/>
-              <span className="eco-row__title eco-truncate">{group.name}</span>
-              <span className="eco-sub">
-                {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
-                {group.archived ? ` · ${tr('group.archived_badge')}` : ''}
-              </span>
-            </div>
-            <div className="eco-row__end">
-              <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('group.restore_tooltip')}
-                onClick={() => groupOps().restore(group.id)}>
-                {tr('group.restore')}
-              </Btn>
-            </div>
-          </div>
-          {items.map(renderRow)}
-        </Card>
+      {/* Una sola línea de tiempo por fecha de archivado (ver archivedTimeline). */}
+      {blocks.length === 0 && <Card variant="list"><EmptyState/></Card>}
+      {blocks.map((block) => block.kind === 'group' ? (
+        <GroupCard key={`g:${block.group.id}:${block.items[0].id}`} group={block.group} items={block.items} renderRow={renderRow}/>
+      ) : block.kind === 'category' ? (
+        <CategoryCard key={`c:${block.cat.id}:${block.items[0]?.id ?? ''}`} cat={block.cat} items={block.items} renderRow={renderRow}
+          onRemove={() => removeCategory(block.cat.id)}/>
+      ) : (
+        <Card key={`l:${block.items[0].id}`} variant="list">{block.items.map(renderRow)}</Card>
       ))}
-
-      {byCategory.map(({ cat, items }) => (
-        <Card key={cat.id} variant="list">
-          <div className="eco-row" style={{ minHeight: 0 }}>
-            <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
-              <span className="eco-dot eco-dot--lg" style={{ background: cat.color, flex: 'none' }}/>
-              <span className="eco-row__title eco-truncate">{cat.name}</span>
-              <span className="eco-sub">
-                {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
-                {` · ${tr('category.archived_badge')}`}
-              </span>
-            </div>
-            <div className="eco-row__end">
-              <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('category.restore_tooltip')}
-                onClick={() => categoryOps().restore(cat.id)}>
-                {tr('category.restore')}
-              </Btn>
-              {items.length === 0 && (
-                <IconBtn icon={IconTrash} size={32} className="eco-iconbtn--danger"
-                  title={tr('settings.categories.delete_tooltip')} onClick={() => removeCategory(cat.id)}/>
-              )}
-            </div>
-          </div>
-          {items.map(renderRow)}
-        </Card>
-      ))}
-
-      {(loose.length > 0 || (grouped.length === 0 && byCategory.length === 0)) && (
-        <Card variant="list">
-          {loose.length === 0 ? <EmptyState/> : loose.map(renderRow)}
-        </Card>
-      )}
 
       {confirmDelete && (
         <ConfirmDeleteDialog
@@ -138,6 +95,97 @@ export function ArchivedScreen({ bubbles, onUnarchive, onDelete, onOpen }: Props
         />
       )}
     </div>
+  );
+}
+
+type TimelineBlock =
+  | { kind: 'group'; group: BubbleGroup; items: Bubble[]; at: number }
+  | { kind: 'category'; cat: Category; items: Bubble[]; at: number }
+  | { kind: 'loose'; items: Bubble[]; at: number };
+
+const sameCard = (a: TimelineBlock, b: TimelineBlock) =>
+  (a.kind === 'group' && b.kind === 'group' && a.group.id === b.group.id)
+  || (a.kind === 'category' && b.kind === 'category' && a.cat.id === b.cat.id)
+  || (a.kind === 'loose' && b.kind === 'loose');
+
+// Orden estricto por agente: cada uno va en su fecha de archivado. Una tarjeta de grupo o categoría solo
+// junta a los que quedan seguidos, así que un mismo grupo puede aparecer en más de una tarjeta.
+function archivedTimeline(
+  grouped: { group: BubbleGroup; items: Bubble[] }[],
+  byCategory: { cat: Category; items: Bubble[] }[],
+  loose: Bubble[],
+): TimelineBlock[] {
+  const single: TimelineBlock[] = [
+    ...grouped.flatMap(({ group, items }) =>
+      items.map((b) => ({ kind: 'group' as const, group, items: [b], at: b.archivedAt ?? 0 }))),
+    ...byCategory.flatMap(({ cat, items }) => items.length === 0
+      ? [{ kind: 'category' as const, cat, items: [], at: cat.archivedAt ?? 0 }]
+      : items.map((b) => ({ kind: 'category' as const, cat, items: [b], at: b.archivedAt ?? 0 }))),
+    ...loose.map((b) => ({ kind: 'loose' as const, items: [b], at: b.archivedAt ?? 0 })),
+  ];
+  single.sort((x, y) => y.at - x.at);
+  const out: TimelineBlock[] = [];
+  for (const block of single) {
+    const prev = out[out.length - 1];
+    if (prev && sameCard(prev, block)) out[out.length - 1] = { ...prev, items: [...prev.items, ...block.items] };
+    else out.push(block);
+  }
+  return out;
+}
+
+function GroupCard({ group, items, renderRow }: { group: BubbleGroup; items: Bubble[]; renderRow: (b: Bubble) => JSX.Element }) {
+  const tr = useT();
+  return (
+    <Card variant="list">
+      <div className="eco-row" style={{ minHeight: 0 }}>
+        <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
+          <IconGroup size={13} strokeWidth={2.2} style={{ flex: 'none' }}/>
+          <span className="eco-row__title eco-truncate">{group.name}</span>
+          <span className="eco-sub">
+            {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
+            {group.archived ? ` · ${tr('group.archived_badge')}` : ''}
+          </span>
+        </div>
+        <div className="eco-row__end">
+          <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('group.restore_tooltip')}
+            onClick={() => groupOps().restore(group.id)}>
+            {tr('group.restore')}
+          </Btn>
+        </div>
+      </div>
+      {items.map(renderRow)}
+    </Card>
+  );
+}
+
+function CategoryCard({ cat, items, renderRow, onRemove }: {
+  cat: Category; items: Bubble[]; renderRow: (b: Bubble) => JSX.Element; onRemove: () => void;
+}) {
+  const tr = useT();
+  return (
+    <Card variant="list">
+      <div className="eco-row" style={{ minHeight: 0 }}>
+        <div className="eco-hstack eco-row__main" style={{ gap: 10 }}>
+          <span className="eco-dot eco-dot--lg" style={{ background: cat.color, flex: 'none' }}/>
+          <span className="eco-row__title eco-truncate">{cat.name}</span>
+          <span className="eco-sub">
+            {tr(items.length === 1 ? 'group.count_one' : 'group.count_many', { n: items.length })}
+            {` · ${tr('category.archived_badge')}`}
+          </span>
+        </div>
+        <div className="eco-row__end">
+          <Btn kind="raised" size="sm" icon={IconRotateCcw} title={tr('category.restore_tooltip')}
+            onClick={() => categoryOps().restore(cat.id)}>
+            {tr('category.restore')}
+          </Btn>
+          {items.length === 0 && (
+            <IconBtn icon={IconTrash} size={32} className="eco-iconbtn--danger"
+              title={tr('settings.categories.delete_tooltip')} onClick={onRemove}/>
+          )}
+        </div>
+      </div>
+      {items.map(renderRow)}
+    </Card>
   );
 }
 

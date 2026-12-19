@@ -93,3 +93,12 @@ export async function openInIde(
     return { ok: false, ide, uri };
   }
 }
+
+/** Abre una URL https en el navegador del sistema (Electron) o en una pestaña nueva (web). */
+export async function openExternalUrl(url: string): Promise<void> {
+  const electronAPI = (window as unknown as { electronAPI?: ElectronAPI }).electronAPI;
+  if (electronAPI?.openExternal) {
+    try { await electronAPI.openExternal(url); return; } catch { /* cae a window.open */ }
+  }
+  window.open(url, '_blank', 'noopener');
+}

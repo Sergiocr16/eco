@@ -72,6 +72,12 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('eco:browser-zoom', handler);
     return () => ipcRenderer.removeListener('eco:browser-zoom', handler);
   },
+  // Proporción del panel de quien mira el navegador por el espejo remoto.
+  onMirrorFit: (cb) => {
+    const handler = (_e, payload) => { try { cb(payload); } catch { /* noop */ } };
+    ipcRenderer.on('eco:mirror-fit', handler);
+    return () => ipcRenderer.removeListener('eco:mirror-fit', handler);
+  },
   // Etiquetas traducidas del menú nativo (siguen el idioma de la app).
   setMenuLabels: (labels) => ipcRenderer.invoke('eco:set-menu-labels', labels),
   // Abre (o enfoca) un bubble en una ventana aparte — para tirarlo a otro

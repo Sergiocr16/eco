@@ -70,7 +70,7 @@ Eco, así que requieren la app abierta.
   cerrar de Eco: mata terminal y dev servers, conserva worktree y rama). Con
   `permanent: true` elimina del todo.
 - **`rename_bubble`** `{ bubble_id, title }`.
-- **`focus_bubble`** `{ bubble_id }` — Abre la bubble en la ventana de Eco.
+- **`focus_bubble`** — Abre la bubble en la ventana de Eco (ver "Navegar Eco" abajo).
 - **`list_groups`** `{ include_archived? }`, **`create_group`** `{ name }`,
   **`update_group`** `{ group, name }`, **`delete_group`** `{ group }`,
   **`archive_group`** `{ group, restore? }`, **`set_bubble_group`** `{ bubble_id, group | null }` —
@@ -89,6 +89,25 @@ Eco, así que requieren la app abierta.
   backend → frontend). Devuelve estado, URL y últimas líneas de log.
 - **`get_bubble_diff`** `{ bubble_id, path?, max_bytes? }` — Diff del
   worktree contra HEAD (stat + diff + archivos nuevos) o de un archivo.
+- **`get_dev_logs`** `{ bubble_id, role?, lines? }` — Log largo del dev server, sin colores.
+
+### Navegar Eco a la vista del usuario
+
+- **`focus_bubble`** `{ bubble_id, tab?, git_view?, file?, url? }` — abre la bubble con el panel pedido (terminal, git, browser, server, files, notes), la vista de Git, un archivo en el editor o una URL en su navegador.
+- **`navigate_eco`** `{ screen, view? }` — dashboard (grid / kanban / graph), archived, settings, admin, folders, files.
+- **`browser_open`** `{ …, show: true }` — además de preparar el navegador, lo pone a la vista.
+
+### Control sin pasar por el agente
+
+- **`list_workspaces`** — carpetas permitidas, ramas base, dev server y nombres de las variables de entorno de cada una.
+- **`workspace_server`** `{ workspace, dual?, main?, frontend?, backend?, alts? }` — muestra o cambia los comandos del dev server de la carpeta (lo que no mandes queda igual). Avisa si hay puertos fijos.
+- **`workspace_env`** `{ workspace, op: 'get'|'set'|'unset'|'replace', vars?, keys?, reveal? }` — variables de entorno que Eco inyecta a los dev servers de la carpeta (Ajustes → Carpetas). Valores enmascarados salvo `reveal: true`; un server ya arrancado las toma al reiniciarlo.
+- **`list_attention`** — agentes con terminal ordenados por urgencia (esperan permiso, terminaron, trabajan).
+- **`restore_bubble`** `{ bubble_id }` — desarchiva una bubble.
+- **`bubble_git`** `{ bubble_id, op, … }` — status, branches, log, commit, push, pull, fetch, checkout, merge, pr_status, pr_create, pr_merge.
+- **`bubble_files`** `{ bubble_id, op: 'tree'|'read'|'search', … }` — archivos del worktree.
+- **`run_in_bubble`** `{ bubble_id, command, timeout_s? }` — comando de shell de una vez en el worktree.
+- **`bubble_notes`** `{ bubble_id, op: 'list'|'add'|'summarize', … }` — notas de la bubble y resumen.
 
 ### Navegador de la bubble
 
@@ -156,6 +175,10 @@ codex mcp add eco --env ECO_MCP_AGENT=codex -- node /ruta/al/repo/eco/mcp-server
 ```
 
 Reiniciá Claude Code: las tools aparecen como `mcp__eco__<nombre>`.
+
+## Conector público (claude.ai)
+
+`dist/http.js` es el mismo servidor por Streamable HTTP con OAuth 2.1 (`src/http.ts`, `src/oauth.ts`). No se corre a mano: lo lanza Eco desde Ajustes → Integraciones → "Conector para claude.ai" y lo publica con Tailscale Funnel desde un nodo aparte, `eco-mcp`, en `https://eco-mcp.<tailnet>.ts.net/mcp` (la Mac nunca usa Funnel). El login de autorización es la cuenta de Eco dueña de la Mac. Detalle en `CLAUDE.md` (Appendix C).
 
 ## Requisitos
 

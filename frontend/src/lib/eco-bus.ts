@@ -25,6 +25,10 @@ export type EcoBusEvents = {
   // desde el WS; lo escuchan los stores (useBubbles, useCategories, etc.).
   'eco:doc_updated': { key: string; value: unknown; updatedAt: number };
   'eco:doc_deleted': { key: string };
+  // Las notas de la bubble cambiaron desde afuera (tool MCP): el panel abierto las recarga.
+  'eco:notes_external': { bubbleId: string };
+  // El MCP pidió una vista del Dashboard (grid / kanban / graph).
+  'eco:dashboard_view': { view: 'grid' | 'graph' | 'kanban' };
   'eco:dev_status': {
     bubbleId: string;
     role?: 'main' | 'frontend' | 'backend';
