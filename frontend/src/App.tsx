@@ -19,9 +19,10 @@ import { ArchivedScreen } from './screens/ArchivedScreen';
 import { useBubbles } from './hooks/useBubbles';
 import { useDashboardFocus } from './hooks/useDashboardFocus';
 import { getPtyActivity, useBusyBubbleIds } from './hooks/usePtyBusyNotifier';
-import { useEcoSocket } from './hooks/useEcoSocket';
+import { useEcoSocket, type ClientAction } from './hooks/useEcoSocket';
 import { useWorkspaces } from './hooks/useWorkspaces';
 import { emit as ecoEmit, on as ecoOn } from './lib/eco-bus';
+import { queueFileOpen } from './lib/pending-file';
 import { queueBrowserOpen, noteBrowserActivity } from './lib/browser-pending';
 import { hydrateDocs, startUserDocListeners } from './lib/user-sync';
 import { archivedWithCategory, getArchivedCategoryById, getCategoryById, hydrateCategories, setCategoryArchived, setCategoryOps } from './hooks/useCategories';
@@ -31,6 +32,7 @@ import {
 import { hydratePrefs } from './lib/prefs-sync';
 import { hydrateReviewAll } from './hooks/useReviewState';
 import { hydrateNotesAll } from './components/NotesPanel/types';
+import { replyNotesRequest } from './lib/remote-notes';
 import { hydrateWorkspaceConfig, getWorkspaceConfig } from './lib/workspace-config';
 import { setRole } from './lib/auth-role';
 import { WorkspacePicker } from './components/WorkspacePicker';
@@ -343,7 +345,14 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
             bubbles.renameBubble(action.id, action.title);
             return;
           case 'focus_bubble':
-            handleOpenAgent(action.id);
+            focusFromRemote(action);
+            return;
+          case 'navigate':
+            if (action.view) {
+              try { window.localStorage.setItem('eco.dashboard.view', action.view); } catch { /* noop */ }
+              ecoEmit('eco:dashboard_view', { view: action.view });
+            }
+            handleScreenChange(action.screen);
             return;
           case 'browser_tab':
             // Las pestañas que maneja el agente son las del escritorio.
@@ -383,6 +392,12 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
             return;
           case 'set_bubble_group':
             bubbles.setBubbleGroup(action.id, action.groupId ?? undefined);
+            return;
+          case 'unarchive_bubble':
+            bubbles.unarchiveBubble(action.id);
+            return;
+          case 'notes_request':
+            replyNotesRequest(action);
             return;
         }
       },
@@ -469,11 +484,35 @@ export function Shell({ auth }: { auth: ReturnType<typeof useAuth> }) {
     setScreen('detail');
   }
 
+  // focus_bubble del MCP: abre la bubble y, si vino, el tab / vista de Git /
+  // archivo / URL. El navegador va por la cola de browser-pending porque su
+  // panel puede montarse después del doble rAF.
+  function focusFromRemote(action: Extract<ClientAction, { kind: 'focus_bubble' }>) {
+    const { id, tab, gitView, file, url } = action;
+    if (!detachedIds.has(id)) {
+      if (tab === 'browser') queueBrowserOpen(id, url);
+      if (tab === 'files' && file) queueFileOpen(id, file);
+      // El GitPanel lee la sub-pestaña de acá al montar; el evento cubre el ya montado.
+      if (tab === 'git' && gitView) {
+        try { window.localStorage.setItem(`eco.git.subtab.${id}`, gitView); } catch { /* noop */ }
+      }
+    }
+    handleOpenAgent(id);
+    if (!tab || detachedIds.has(id)) return;
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      ecoEmit('eco:switch_tab', { tab, bubbleId: id });
+      if (tab === 'git' && gitView) ecoEmit('eco:switch_git_subtab', { sub: gitView, bubbleId: id });
+      if (tab === 'files' && file) ecoEmit('eco:files:open_path', { bubbleId: id, path: file });
+      if (tab === 'browser' && url) ecoEmit('eco:browser_navigate', { bubbleId: id, url });
+    }));
+  }
+
   // Deep-link desde la pantalla Archivos: abre la burbuja dueña del cambio y
   // navega al diff (Git → Cambios) o al archivo en el editor (Files). El
   // doble rAF espera a que el AgentDetail monte sus listeners de tab antes de
   // emitir los eventos del bus.
   function openBubbleChange(bubbleId: string, path: string, mode: 'diff' | 'files') {
+    if (mode === 'files' && !detachedIds.has(bubbleId)) queueFileOpen(bubbleId, path);
     handleOpenAgent(bubbleId);
     if (detachedIds.has(bubbleId)) return;
     requestAnimationFrame(() => requestAnimationFrame(() => {

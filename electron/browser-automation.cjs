@@ -774,6 +774,7 @@ function startBridge({ backendUrl, readToken }) {
       if (!ID_RE.test(bubbleId)) return;
       if (msg.type === 'mirror') { if (msg.on) mirror.start(bubbleId); else mirror.stop(bubbleId); }
       else if (msg.type === 'mirror_input') void mirror.input(bubbleId, msg.event);
+      else if (msg.type === 'mirror_viewport') mirror.viewport(bubbleId, msg.w, msg.h);
       return;
     }
     let reply;

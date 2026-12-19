@@ -5,6 +5,7 @@ import type { SocketStatus } from '@/lib/types';
 import { currentIdToken, hasSignedInUser } from '@/lib/firebase';
 import { emit as ecoEmit } from '@/lib/eco-bus';
 import { setClaudeTheme, type ClaudeThemeInfo } from '@/hooks/useClaudeTheme';
+import { hydrateWorkspaceConfig } from '@/lib/workspace-config';
 
 const RECONNECT_BACKOFF_MS = [500, 1500, 3000, 5000, 10_000];
 
@@ -27,6 +28,7 @@ type ServerMsg =
   | { type: 'doc_deleted'; key: string }
   | { type: 'claude_theme'; theme: ClaudeThemeInfo }
   | { type: 'browser_activity'; bubbleId: string }
+  | { type: 'workspace_config_changed'; workspace: string }
   | { type: 'heartbeat' };
 
 // Espejo de `backend/src/protocol.ts:ClientAction`. Las acciones las emite el
@@ -45,7 +47,19 @@ export type ClientAction =
   | { kind: 'archive_bubble'; id: string }
   | { kind: 'delete_bubble'; id: string }
   | { kind: 'rename_bubble'; id: string; title: string }
-  | { kind: 'focus_bubble'; id: string }
+  | {
+      kind: 'focus_bubble';
+      id: string;
+      tab?: 'terminal' | 'git' | 'browser' | 'server' | 'files' | 'notes';
+      gitView?: 'changes' | 'history' | 'prs';
+      file?: string;
+      url?: string;
+    }
+  | {
+      kind: 'navigate';
+      screen: 'dashboard' | 'archived' | 'settings' | 'admin' | 'folders' | 'files';
+      view?: 'grid' | 'kanban' | 'graph';
+    }
   // Muestra el navegador de la bubble (y navega a `url` si viene). Solo lo
   // aplican las ventanas de Electron: el navegador remoto no tiene webviews.
   | { kind: 'open_browser'; id: string; url?: string }
@@ -54,7 +68,10 @@ export type ClientAction =
   | { kind: 'upsert_group'; group: { id: string; name: string } }
   | { kind: 'delete_group'; groupId: string }
   | { kind: 'archive_group'; groupId: string; archived: boolean }
-  | { kind: 'set_bubble_group'; id: string; groupId: string | null };
+  | { kind: 'set_bubble_group'; id: string; groupId: string | null }
+  | { kind: 'unarchive_bubble'; id: string }
+  // Pedido con respuesta: la UI lo resuelve y contesta en POST /ui/reply con el mismo requestId.
+  | { kind: 'notes_request'; requestId: string; id: string; op: 'list' | 'add'; note?: { title: string; body: string } };
 
 export type SocketHandlers = {
   onPtyStatus?: (bubbleId: string, running: boolean) => void;
@@ -198,6 +215,9 @@ export function useEcoSocket({ url, token, handlers }: Options): EcoSocket {
         }
         else if (msg.type === 'claude_theme') {
           setClaudeTheme(msg.theme);
+        }
+        else if (msg.type === 'workspace_config_changed') {
+          void hydrateWorkspaceConfig();
         }
       } catch (e) {
         console.warn('WS parse error', e);

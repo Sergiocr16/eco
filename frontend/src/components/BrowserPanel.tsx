@@ -18,6 +18,7 @@ import {
   deviceSpec, genTabId, defaultPartition, isolatedPartition,
 } from './BrowserPanel/types';
 import { DeviceFrame } from './BrowserPanel/DeviceFrame';
+import { useMirrorFitRatio } from '@/lib/mirror-fit';
 
 type Props = {
   bubbleId: string;
@@ -668,6 +669,7 @@ function TabContent({
 }) {
   const t = useTokens();
   const tr = useT();
+  const mirrorRatio = useMirrorFitRatio(bubbleId, tab.id);
   // Si no hay URL todavía, renderizamos el home (shortcuts).
   if (!tab.url) {
     return (
@@ -709,7 +711,7 @@ function TabContent({
   // el selector ni se muestra.
   const spec = deviceSpec(tab);
   return (
-    <DeviceFrame spec={spec} visible={visible}>
+    <DeviceFrame spec={spec} visible={visible} mirrorRatio={mirrorRatio}>
       <div style={{
         width: `${100 / zoom}%`, height: `${100 / zoom}%`,
         transform: `scale(${zoom})`,

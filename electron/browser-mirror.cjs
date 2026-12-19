@@ -3,6 +3,7 @@
 // ven sus frames (CDP Page.startScreencast) y le mandan su mouse y teclado.
 // Lo enciende el backend cuando hay alguien mirando (browser-mirror.ts).
 
+const { BrowserWindow } = require('electron');
 const { cdp, mouseClick, pressKey, modifierNames } = require('./browser-input.cjs');
 
 const FRAME_MIN_MS = 90;
@@ -11,7 +12,7 @@ const TEXT_MAX = 2000;
 
 
 function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, liveWebContents }) {
-  /** bubbleId → { wcId, tabId, w, h, lastAck } */
+  /** bubbleId → { wcId, tabId, w, h, lastAck, fit } */
   const casts = new Map();
   let send = () => {};
 
@@ -38,7 +39,7 @@ function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, l
     try { target = resolveTarget(bubbleId); } catch { target = null; }
     pushState(bubbleId);
     const wcId = target ? target.wc.id : null;
-    if (c.wcId === wcId) return;
+    if (c.wcId === wcId) { sendFit(bubbleId); return; }
     const prev = c.wcId;
     c.wcId = wcId;
     c.tabId = target ? target.tabId : null;
@@ -48,6 +49,7 @@ function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, l
       keepAwake(target.wc);
       await ensureSession(target.wc);
       await cdp(target.wc, 'Page.startScreencast', CAST_PARAMS);
+      sendFit(bubbleId);
     } catch (e) {
       console.warn('[browser-mirror] no pude iniciar el espejo:', e?.message ?? e);
       c.wcId = null;
@@ -55,7 +57,9 @@ function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, l
   }
 
   function start(bubbleId) {
-    if (!casts.has(bubbleId)) casts.set(bubbleId, { wcId: null, tabId: null, w: 0, h: 0, lastAck: 0 });
+    if (!casts.has(bubbleId)) {
+      casts.set(bubbleId, { wcId: null, tabId: null, w: 0, h: 0, lastAck: 0, fit: null });
+    }
     void retarget(bubbleId);
   }
 
@@ -63,12 +67,41 @@ function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, l
     const c = casts.get(bubbleId);
     if (!c) return;
     casts.delete(bubbleId);
+    broadcastFit({ bubbleId, tabId: null, w: 0, h: 0 });
     void stopCast(c.wcId);
+  }
+
+  // Sin franjas en el cliente remoto: el panel del escritorio dibuja el
+  // <webview> con la proporción del panel que mira (BrowserPanel/DeviceFrame).
+  // Tiene que cambiar el tamaño real del webview: un override de CDP solo del
+  // alto no cambia el tamaño de los frames del screencast. Va a todas las
+  // ventanas (la principal y las de bubble aparte); cada una filtra por bubble.
+  function broadcastFit(payload) {
+    for (const win of BrowserWindow.getAllWindows()) {
+      if (!win.isDestroyed()) win.webContents.send('eco:mirror-fit', payload);
+    }
+  }
+
+  function sendFit(bubbleId) {
+    const c = casts.get(bubbleId);
+    if (!c) return;
+    broadcastFit(c.fit && c.tabId
+      ? { bubbleId, tabId: c.tabId, w: c.fit.w, h: c.fit.h }
+      : { bubbleId, tabId: null, w: 0, h: 0 });
+  }
+
+  function viewport(bubbleId, w, h) {
+    const c = casts.get(bubbleId);
+    if (!c) return;
+    const ok = (n) => typeof n === 'number' && Number.isFinite(n) && n >= 50 && n <= 10000;
+    c.fit = ok(w) && ok(h) ? { w, h } : null;
+    sendFit(bubbleId);
   }
 
   function stopAll() {
     for (const bubbleId of [...casts.keys()]) stop(bubbleId);
   }
+
 
   // Llamado desde el listener de CDP de cada webview.
   function onFrame(wc, params) {
@@ -144,7 +177,7 @@ function createMirror({ resolveTarget, describeTabs, ensureSession, keepAwake, l
   }, AWAKE_TICK_MS).unref?.();
 
   return {
-    start, stop, stopAll, onFrame, targetsChanged, input, pushState,
+    start, stop, stopAll, onFrame, targetsChanged, input, pushState, viewport,
     setSender(fn) { send = fn; },
   };
 }

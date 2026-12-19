@@ -108,3 +108,20 @@ export function persistNotes(bubbleId: string, state: NotesState): void {
 export function sortByUpdated(notes: Note[]): Note[] {
   return [...notes].sort((a, b) => b.updatedAt - a.updatedAt);
 }
+
+// ─── Pedidos del MCP (client_action notes_request) ──────────────────────────
+
+export type RemoteNotesResult =
+  | { op: 'list'; notes: Array<Pick<Note, 'id' | 'title' | 'body' | 'updatedAt'>> }
+  | { op: 'add'; note: Pick<Note, 'id' | 'title' | 'updatedAt'> };
+
+export function applyRemoteNotesOp(bubbleId: string, op: 'list' | 'add', seed?: { title: string; body: string }): RemoteNotesResult {
+  const state = loadNotes(bubbleId);
+  if (op === 'list' || !seed) {
+    return { op: 'list', notes: state.notes.map(({ id, title, body, updatedAt }) => ({ id, title, body, updatedAt })) };
+  }
+  const now = Date.now();
+  const note: Note = { id: genNoteId(), title: seed.title, body: seed.body, createdAt: now, updatedAt: now };
+  persistNotes(bubbleId, { notes: sortByUpdated([note, ...state.notes]), activeNoteId: note.id });
+  return { op: 'add', note: { id: note.id, title: note.title, updatedAt: now } };
+}

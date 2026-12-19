@@ -120,6 +120,11 @@ export type EcoApiError = {
   message: string;
 };
 
+/** Llamada genérica al backend (las tools de control-tools.ts tipan su respuesta). */
+export function apiCall(path: string, opts: FetchOpts = {}): Promise<unknown> {
+  return call(path, opts);
+}
+
 async function call(path: string, opts: FetchOpts = {}): Promise<unknown> {
   const base = await getBaseUrl();
   const token = getToken();
@@ -348,8 +353,22 @@ export async function renameBubble(bubbleId: string, title: string): Promise<{ o
   return (await call('/bubble/rename', { method: 'POST', body: { bubbleId, title }, timeoutMs: 12_000 })) as { ok: true; title: string; confirmed: boolean };
 }
 
-export async function focusBubble(bubbleId: string): Promise<{ ok: true }> {
-  return (await call('/bubble/focus', { method: 'POST', body: { bubbleId } })) as { ok: true };
+export type FocusOptions = {
+  tab?: 'terminal' | 'git' | 'browser' | 'server' | 'files' | 'notes';
+  gitView?: 'changes' | 'history' | 'prs';
+  file?: string;
+  url?: string;
+};
+
+export async function focusBubble(bubbleId: string, opts: FocusOptions = {}): Promise<{ ok: true; tab?: string }> {
+  return (await call('/bubble/focus', { method: 'POST', body: { bubbleId, ...opts } })) as { ok: true; tab?: string };
+}
+
+export async function navigateUi(
+  screen: 'dashboard' | 'archived' | 'settings' | 'admin' | 'folders' | 'files',
+  view?: 'grid' | 'kanban' | 'graph',
+): Promise<{ ok: true }> {
+  return (await call('/ui/navigate', { method: 'POST', body: { screen, ...(view ? { view } : {}) } })) as { ok: true };
 }
 
 export async function setBubbleCategories(
@@ -448,4 +467,19 @@ export async function setBubbleGroup(
   group: string | null,
 ): Promise<{ ok: true; group: Group | null; created: boolean; confirmed: boolean; unchanged?: boolean }> {
   return (await call('/bubble/group', { method: 'POST', body: { bubbleId, group }, timeoutMs: 25_000 })) as { ok: true; group: Group | null; created: boolean; confirmed: boolean; unchanged?: boolean };
+}
+
+// ─── Conector público (http.ts) ──────────────────────────────────────────────
+
+export type OwnerLoginResult = { ok: true } | { ok: false; code: string };
+
+/** Verifica email + contraseña de Firebase contra el dueño de esta Mac (backend `/mcp-public/login`). */
+export async function verifyOwnerLogin(email: string, password: string): Promise<OwnerLoginResult> {
+  try {
+    await call('/mcp-public/login', { method: 'POST', body: { email, password }, timeoutMs: 15_000 });
+    return { ok: true };
+  } catch (e) {
+    const err = e as Partial<EcoApiError>;
+    return { ok: false, code: typeof err.code === 'string' ? err.code : 'login.failed' };
+  }
 }

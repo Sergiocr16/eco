@@ -1350,6 +1350,36 @@ export async function mergePullRequest(
 }
 
 /**
+ * Abre un PR de la rama actual con `gh pr create`. Sin `title`, gh lo arma con
+ * los commits (`--fill`). Devuelve la URL que imprime gh.
+ */
+export async function createPullRequest(
+  workspace: string,
+  opts: { title?: string; body?: string; base?: string; draft?: boolean },
+): Promise<GitActionResult> {
+  if (!isRepo(workspace)) return { ok: false, error: 'No es un repositorio git' };
+  if (!(await ghAvailable())) return { ok: false, error: 'gh no instalado' };
+  if (opts.base !== undefined && !isValidRef(opts.base)) return { ok: false, error: 'rama base inválida' };
+  const args = ['pr', 'create'];
+  // Forma `--flag=valor`: un título que empiece con "-" no se confunde con otra opción.
+  if (opts.title) args.push(`--title=${opts.title}`, `--body=${opts.body ?? ''}`);
+  else args.push('--fill');
+  if (opts.base) args.push(`--base=${opts.base}`);
+  if (opts.draft) args.push('--draft');
+  const r = await spawnAsync('gh', args, {
+    cwd: workspace,
+    timeout: 90_000,
+    env: buildSafeEnv({ GIT_TERMINAL_PROMPT: '0', ...githubEnvOverrides() }),
+  });
+  const out = (r.stdout ?? '').toString().trim();
+  if (r.status !== 0) {
+    const err = ((r.stderr ?? '').toString() || out);
+    return { ok: false, error: err.trim().slice(0, 600) || 'gh pr create falló' };
+  }
+  return { ok: true, message: out.split('\n').pop() || 'PR creado' };
+}
+
+/**
  * Cierra el PR sin mergear. Opcionalmente acepta un comentario que se
  * agrega al PR.
  */

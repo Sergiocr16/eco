@@ -33,6 +33,7 @@ interface Window {
     getZoomFactor?: () => number;
     onZoom?: (cb: (dir: 'in' | 'out' | 'reset') => void) => () => void;
     onBrowserZoom?: (cb: (payload: { bubbleId: string; dir: 'in' | 'out' | 'reset' }) => void) => () => void;
+    onMirrorFit?: (cb: (payload: { bubbleId: string; tabId: string | null; w: number; h: number }) => void) => () => void;
     setMenuLabels?: (labels: {
       edit: string; view: string; window: string;
       zoomIn: string; zoomOut: string; zoomActual: string;

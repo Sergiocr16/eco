@@ -36,8 +36,16 @@ const EMPTY: WorkspaceConfig = { server: { ...EMPTY_SERVER }, baseBranches: '' }
 type Store = Record<string, WorkspaceConfig>;
 
 const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const ENV_MAX_VARS = 50;
-const ENV_MAX_VALUE = 4000;
+export const ENV_MAX_VARS = 50;
+export const ENV_MAX_VALUE = 4000;
+
+/** Por qué normalizeEnv descartaría esta clave, o null si es válida. */
+export function envKeyProblem(key: string): string | null {
+  if (!key || key.length > 64 || !ENV_KEY_RE.test(key)) return 'nombre inválido (letras, números y _, sin empezar con número, máx. 64)';
+  // ECO_* configura a Eco mismo; como extras de buildSafeEnv bypasearían el denylist.
+  if (key.startsWith('ECO_')) return 'el prefijo ECO_ está reservado';
+  return null;
+}
 
 function normalizeEnv(raw: unknown): Record<string, string> {
   if (!raw || typeof raw !== 'object') return {};
@@ -46,9 +54,7 @@ function normalizeEnv(raw: unknown): Record<string, string> {
     if (Object.keys(out).length >= ENV_MAX_VARS) break;
     if (typeof v !== 'string') continue;
     const key = k.trim();
-    if (!key || key.length > 64 || !ENV_KEY_RE.test(key)) continue;
-    // ECO_* configura a Eco mismo; como extras de buildSafeEnv bypasearían el denylist.
-    if (key.startsWith('ECO_')) continue;
+    if (envKeyProblem(key)) continue;
     out[key] = v.slice(0, ENV_MAX_VALUE);
   }
   return out;

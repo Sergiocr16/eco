@@ -34,13 +34,37 @@ function useFitScale(el: HTMLElement | null, frameW: number, frameH: number, ena
   return enabled ? scale : 1;
 }
 
+// Tamaño del panel, solo mientras `enabled` (espejo remoto con preset escritorio).
+function useBoxSize(el: HTMLElement | null, enabled: boolean): { w: number; h: number } | null {
+  const [size, setSize] = useState<{ w: number; h: number } | null>(null);
+  useEffect(() => {
+    if (!el || !enabled) return;
+    const measure = () => {
+      const w = el.clientWidth;
+      const h = el.clientHeight;
+      if (w <= 0 || h <= 0) return;
+      setSize((prev) => (prev && prev.w === w && prev.h === h ? prev : { w, h }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el, enabled]);
+  return enabled ? size : null;
+}
+
 // Envuelve la página en el marco del dispositivo y lo escala para que entre
 // en el espacio disponible. Con `spec` null (escritorio) la página ocupa todo.
 // La estructura del árbol es la MISMA en los dos casos: cambiar de dispositivo
 // no debe desmontar el <webview> (recargaría la página).
-export function DeviceFrame({ spec, visible, children }: {
+// `mirrorRatio` (alto/ancho del panel de un cliente remoto que mira por el
+// espejo, solo en escritorio): la página conserva el ancho del panel, toma el
+// alto con esa proporción y se achica para entrar. Así los frames del
+// screencast llenan el panel remoto sin franjas.
+export function DeviceFrame({ spec, visible, mirrorRatio = null, children }: {
   spec: DeviceSpec | null;
   visible: boolean;
+  mirrorRatio?: number | null;
   children: ReactNode;
 }) {
   const t = useTokens();
@@ -48,19 +72,29 @@ export function DeviceFrame({ spec, visible, children }: {
   const frameW = spec ? spec.width + spec.bezel * 2 : 1;
   const frameH = spec ? spec.height + spec.bezel * 2 : 1;
   const scale = useFitScale(outer, frameW, frameH, !!spec);
+  const box = useBoxSize(outer, !spec && !!mirrorRatio);
+  const mirror = !spec && mirrorRatio && box
+    ? (() => {
+      const w = box.w;
+      const h = Math.round(Math.min(8000, Math.max(100, w * mirrorRatio)));
+      return { w, h, scale: Math.min(1, box.h / h) };
+    })()
+    : null;
 
   const outerStyle: CSSProperties = {
     position: 'absolute', inset: 0,
     display: visible ? 'flex' : 'none',
     flexDirection: 'column',
-    alignItems: spec ? 'center' : 'stretch',
-    justifyContent: spec ? 'center' : 'stretch',
+    alignItems: spec || mirror ? 'center' : 'stretch',
+    justifyContent: spec || mirror ? 'center' : 'stretch',
     gap: spec ? 6 : 0,
     overflow: 'hidden',
   };
   const sizerStyle: CSSProperties = spec
     ? { position: 'relative', flex: 'none', width: frameW * scale, height: frameH * scale }
-    : { flex: 1, minHeight: 0, width: '100%' };
+    : mirror
+      ? { position: 'relative', flex: 'none', width: mirror.w * mirror.scale, height: mirror.h * mirror.scale }
+      : { flex: 1, minHeight: 0, width: '100%' };
   const frameStyle: CSSProperties = spec
     ? {
       position: 'absolute', top: 0, left: 0,
@@ -75,7 +109,12 @@ export function DeviceFrame({ spec, visible, children }: {
         ? `0 0 0 1px rgba(255,255,255,0.14), inset 0 0 0 1px rgba(0,0,0,0.35), ${t.shadowLg}`
         : t.shadowLg,
     }
-    : { width: '100%', height: '100%' };
+    : mirror
+      ? {
+        position: 'absolute', top: 0, left: 0, width: mirror.w, height: mirror.h,
+        transform: `scale(${mirror.scale})`, transformOrigin: '0 0',
+      }
+      : { width: '100%', height: '100%' };
   const screenStyle: CSSProperties = {
     position: 'relative',
     width: '100%', height: '100%',

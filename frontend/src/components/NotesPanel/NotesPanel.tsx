@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 import { Btn, IconBtn } from '@/design/primitives';
 import { IconFileText, IconPlus, IconTrash, IconX } from '@/design/icons';
 import { apiFetch } from '@/lib/api';
+import { on as ecoOn } from '@/lib/eco-bus';
 import { translateBackendError } from '@/lib/backend-errors';
 import { ResizableSplit } from '@/components/GitPanel/ResizableSplit';
 import { NotesList } from './NotesList';
@@ -47,6 +48,10 @@ export function NotesPanel({ bubble }: Props) {
   useEffect(() => {
     return () => { persistNotes(bubbleId, stateRef.current); };
   }, [bubbleId]);
+  // Una nota agregada por el MCP ya está persistida: se adopta sin volver a guardar encima.
+  useEffect(() => ecoOn('eco:notes_external', (e) => {
+    if (e.bubbleId === bubbleId) setState(loadNotes(bubbleId));
+  }), [bubbleId]);
 
   useEffect(() => {
     try { localStorage.setItem(PREVIEW_KEY(bubbleId), showPreview ? '1' : '0'); } catch { /* noop */ }
